@@ -147,7 +147,7 @@ function render(){
   $('#sub').textContent=act.length?act.length+(act.length===1?' carta attiva':' carte attive'):'Nessuna carta attiva';
   const warn=act.filter(c=>{const d=status(c).days;return d!=null&&d<=45});
   $('#alerts').innerHTML=warn.length?'<div class="alert"><b>Da spendere presto:</b> '+warn.map(c=>esc(c.emittente||'Carta')+' •••• '+esc(c.ultime4)+' ('+esc(eur(c.saldo))+(status(c).days<0?', periodo scaduto':', '+status(c).days+' gg')+')').join(' · ')+'</div>':'';
-  $('#wallet').innerHTML=act.length?act.map(cardHTML).join(''):'<div class="empty">Nessuna carta con saldo.<br>Tocca «+ Aggiungi carta» per inserire la prima.</div>';
+  $('#wallet').innerHTML=act.length?act.map(cardHTML).join(''):'<div class="empty">Nessuna carta con saldo.<br>Tocca «+ Carta» per inserire la prima, oppure importale da «Altro».</div>';
   $('#archWrap').hidden=!ex.length;$('#archSum').textContent='Carte esaurite ('+ex.length+')';
   $('#arch').innerHTML=ex.map(cardHTML).join('');
 }
