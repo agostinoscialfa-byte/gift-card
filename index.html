@@ -64,6 +64,13 @@ h3{font-size:16px;margin:26px 0 4px}
 .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:12px;display:none;gap:14px;align-items:center;z-index:50;max-width:92vw}
 .toast button{min-height:36px;background:transparent;color:var(--bg);border-color:transparent;text-decoration:underline;padding:0 6px}
+.picks{display:grid;gap:8px}
+.pick{display:flex;align-items:center;gap:12px;margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-weight:400;cursor:pointer}
+.pick:has(input:checked){border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.pick input{width:20px;min-height:20px;margin:0;accent-color:var(--red)}
+.pick span:nth-child(2){flex:1}.pick small{display:block;color:var(--mut);font-size:13px}
+.pv{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chk{display:flex;gap:10px;align-items:flex-start;font-weight:400}.chk input{width:20px;min-height:20px;margin-top:2px;flex:none}
 .note{font-size:13px;color:var(--mut);margin-top:26px}
 @media(prefers-reduced-motion:no-preference){.card{transition:transform .15s}.card:active{transform:scale(.98)}}
 </style>
@@ -82,7 +89,8 @@ h3{font-size:16px;margin:26px 0 4px}
 </main>
 <div class="bar">
   <button id="bMore">Altro</button>
-  <button class="pri" id="bAdd">+ Aggiungi carta</button>
+  <button class="pri" id="bPay">Pagamento</button>
+  <button id="bAdd">+ Carta</button>
 </div>
 
 <dialog id="dlg"><div class="dh"><button id="dClose" aria-label="Chiudi">✕</button><h2 id="dTitle"></h2></div><div class="db" id="dBody"></div></dialog>
@@ -172,6 +180,39 @@ $('#bAdd').onclick=()=>{
     snap();state.cards.push(c);save();render();dlg.close();toast('Carta aggiunta')};
 };
 
+// pagamento rapido: scegli la carta, importo, aggiorna il saldo
+function payOrder(){return state.cards.filter(c=>c.saldo>0).sort((a,b)=>(status(a).days??1e9)-(status(b).days??1e9))}
+function openPay(preId){
+  const list=payOrder();
+  if(!list.length){toast('Nessuna carta con saldo');return}
+  const sel=preId&&list.some(c=>c.id===preId)?preId:list[0].id;
+  openDlg('Registra pagamento',
+  '<form id="pf"><label>Con quale carta hai pagato?</label><div class="picks">'+
+  list.map(c=>'<label class="pick"><input type="radio" name="pc" value="'+esc(c.id)+'"'+(c.id===sel?' checked':'')+'><span><b>'+esc(c.emittente||'Carta')+' •••• '+esc(c.ultime4)+'</b><small>'+(status(c).days!=null&&status(c).days<=45?'Scade tra '+status(c).days+' gg':'Disponibile')+'</small></span><span class="pv">'+esc(eur(c.saldo))+'</span></label>').join('')+
+  '</div><label for="pA">Importo pagato (€)</label><input id="pA" inputmode="decimal" required autocomplete="off" placeholder="Es. 23,40">'+
+  '<label for="pN">Dove / cosa</label><input id="pN" autocomplete="off" placeholder="Es. Esselunga">'+
+  '<label class="chk"><input type="checkbox" id="pS" checked> Se il saldo non basta, usa anche le altre carte (prima quelle in scadenza)</label>'+
+  '<div class="hint" id="pPrev"></div>'+
+  '<div class="acts"><button class="pri" type="submit">Registra pagamento</button></div></form>');
+  const plan=()=>{
+    const a=num($('#pA').value);const id=(document.querySelector('[name=pc]:checked')||{}).value;
+    if(isNaN(a)||a<=0)return{err:'Scrivi l\'importo pagato'};
+    const first=state.cards.find(c=>c.id===id);const others=$('#pS').checked?payOrder().filter(c=>c.id!==id):[];
+    let rest=Math.round(a*100)/100;const steps=[];
+    for(const c of [first,...others]){if(rest<=0)break;const take=Math.min(rest,c.saldo);if(take>0){steps.push({c,take:Math.round(take*100)/100});rest=Math.round((rest-take)*100)/100}}
+    return{a,steps,rest};
+  };
+  const prev=()=>{const p=plan();if(p.err){$('#pPrev').textContent='';return}
+    $('#pPrev').textContent=p.steps.map(s=>'•••• '+s.c.ultime4+': − '+eur(s.take)+' → resta '+eur(s.c.saldo-s.take)).join(' · ')+(p.rest>0?' · Non coperti: '+eur(p.rest)+' (da pagare in altro modo)':'')};
+  $('#pf').addEventListener('input',prev);prev();
+  $('#pf').onsubmit=e=>{e.preventDefault();const p=plan();if(p.err){toast(p.err);return}if(!p.steps.length){toast('La carta scelta non ha saldo');return}
+    snap();const nota=$('#pN').value.trim(),d=nowStamp();
+    for(const s of p.steps){s.c.saldo=Math.round((s.c.saldo-s.take)*100)/100;s.c.aggiornato=today();s.c.storico=s.c.storico||[];s.c.storico.push({d,tipo:'Spesa',importo:s.take,saldo:s.c.saldo,nota:nota+(p.steps.length>1?' (pagamento diviso)':'')});if(s.c.storico.length>200)s.c.storico=s.c.storico.slice(-200)}
+    save();render();dlg.close();
+    toast('Pagato '+eur(p.a-p.rest)+(p.rest>0?' · '+eur(p.rest)+' non coperti':'')+' · resta '+eur(p.steps[0].c.saldo)+' su •••• '+p.steps[0].c.ultime4)};
+}
+$('#bPay').onclick=()=>openPay();
+
 let mode='spesa';
 function openCard(id){
   const c=state.cards.find(x=>x.id===id);if(!c)return;
@@ -180,6 +221,7 @@ function openCard(id){
   openDlg((c.emittente||'Carta')+' •••• '+c.ultime4,
   '<div class="sub">Saldo</div><div class="big">'+esc(eur(c.saldo))+'</div>'+
   '<div class="sub">'+(c.aggiornato?'Aggiornato il '+esc(fmtDay(c.aggiornato)):'')+(s.end?' · Da usare entro il '+esc(s.end.toLocaleDateString('it-IT')):'')+'</div>'+
+  (c.saldo>0?'<div class="acts"><button class="pri" type="button" id="cPay">Paga con questa carta</button></div>':'')+
   '<div class="seg" role="group" aria-label="Tipo di movimento">'+
   ['spesa','saldo','ricarica'].map(m=>'<button type="button" data-m="'+m+'" aria-pressed="'+(m===mode)+'">'+{spesa:'Ho speso',saldo:'Imposta saldo',ricarica:'Aggiungi'}[m]+'</button>').join('')+'</div>'+
   '<form id="mv"><label for="mA">'+lab+'</label><input id="mA" inputmode="decimal" required autocomplete="off">'+
@@ -191,6 +233,7 @@ function openCard(id){
   (c.note?'<p class="hint">Note: '+esc(c.note)+'</p>':'')+
   '<div class="acts"><button id="cEd">Modifica dati</button><button class="red" id="cDel">Elimina carta</button></div>');
   document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;openCard(id)});
+  if($('#cPay'))$('#cPay').onclick=()=>openPay(id);
   $('#mv').onsubmit=e=>{e.preventDefault();const a=num($('#mA').value);if(isNaN(a)||a<0){toast('Importo non valido');return}
     let ns=c.saldo;if(mode==='spesa'){if(a>c.saldo+0.001){toast('Supera il saldo di '+eur(c.saldo));return}ns=c.saldo-a}else if(mode==='saldo')ns=a;else ns=c.saldo+a;
     ns=Math.round(ns*100)/100;snap();
