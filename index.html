@@ -141,7 +141,7 @@ function cardHTML(c){
 }
 function render(){
   const act=state.cards.filter(c=>c.saldo>0),ex=state.cards.filter(c=>!(c.saldo>0));
-  act.sort((a,b)=>{const x=status(a).days,y=status(b).days;return(x??1e9)-(y??1e9)});
+  act.sort((a,b)=>(Number(b.saldo)||0)-(Number(a.saldo)||0));
   const tot=act.reduce((s,c)=>s+(Number(c.saldo)||0),0);
   $('#tot').textContent=eur(tot);
   $('#sub').textContent=act.length?act.length+(act.length===1?' carta attiva':' carte attive'):'Nessuna carta attiva';
