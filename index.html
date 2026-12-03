@@ -246,12 +246,31 @@ function openCard(id){
 
 $('#bMore').onclick=()=>{
   openDlg('Altro',
+  '<h3>Importa carte</h3><p class="hint">Incolla l\'elenco che ti prepara Claude dal tuo account getmybalance (oppure righe tipo <b>Epipoli; 2133; 37,50; 05/31</b>). Le carte già presenti vengono aggiornate, quelle nuove aggiunte, quelle a saldo zero saltate.</p>'+
+  '<textarea id="iT" rows="5" style="width:100%;font:inherit;font-size:15px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink)" placeholder="Incolla qui"></textarea>'+
+  '<div class="acts"><button class="pri" id="iGo">Importa</button></div>'+
   '<h3>Backup</h3><p class="hint">Salva una copia dei dati: se cambi telefono o cancelli i dati del browser la ripristini da qui.</p>'+
   '<div class="acts"><button id="xJ">Scarica backup</button><button id="xC">Copia per Google Sheets</button></div>'+
   '<label for="xF">Ripristina da backup</label><input id="xF" type="file" accept=".json,application/json">'+
   '<h3>Installazione</h3><p class="hint">In Chrome su Android: menu ⋮ → «Installa app» o «Aggiungi a schermata Home». Poi funziona anche offline.</p>'+
   '<div class="acts" id="instWrap"></div>');
   if(deferred){$('#instWrap').innerHTML='<button class="pri" id="inst">Installa ora</button>';$('#inst').onclick=async()=>{deferred.prompt();deferred=null;$('#instWrap').innerHTML=''}}
+  $('#iGo').onclick=()=>{
+    const txt=$('#iT').value.trim();if(!txt){toast('Incolla prima l\'elenco');return}
+    let rows=[];
+    try{const j=JSON.parse(txt);rows=(Array.isArray(j)?j:j.cards||[]).map(r=>({emittente:String(r.emittente||r.issuer||'Gift card'),ultime4:String(r.ultime4||r.last4||'').slice(-4),saldo:num(r.saldo??r.balance),scadCarta:String(r.scadCarta||r.scadenza||''),attivazione:String(r.attivazione||'')}))}
+    catch(e){rows=txt.split(/\r?\n/).map(l=>l.split(/;|\t/).map(x=>x.trim())).filter(p=>p.length>=3).map(p=>({emittente:p[0]||'Gift card',ultime4:(p[1].match(/\d{4}$/)||[''])[0],saldo:num(p[2].replace(/[€\s]/g,'')),scadCarta:p[3]||'',attivazione:p[4]||''}))}
+    let add=0,upd=0,skip=0,bad=0;snap();
+    for(const r of rows){
+      if(!/^\d{4}$/.test(r.ultime4)||isNaN(r.saldo)){bad++;continue}
+      if(!(r.saldo>0)){skip++;continue}
+      const ex=state.cards.find(c=>c.ultime4===r.ultime4&&(c.emittente||'').toLowerCase().slice(0,4)===r.emittente.toLowerCase().slice(0,4))||state.cards.find(c=>c.ultime4===r.ultime4);
+      const h={d:nowStamp(),tipo:'Saldo importato',importo:r.saldo,saldo:r.saldo,nota:'da getmybalance'};
+      if(ex){if(ex.saldo!==r.saldo){ex.saldo=r.saldo;ex.storico=(ex.storico||[]).concat(h);upd++}ex.aggiornato=today();if(r.scadCarta&&!ex.scadCarta)ex.scadCarta=r.scadCarta;if(r.attivazione&&!ex.attivazione)ex.attivazione=r.attivazione}
+      else{state.cards.push({id:'c'+Date.now().toString(36)+add,emittente:r.emittente,ultime4:r.ultime4,scadCarta:/^\d{2}\/\d{2}$/.test(r.scadCarta)?r.scadCarta:'',attivazione:/^\d{4}-\d{2}-\d{2}$/.test(r.attivazione)?r.attivazione:'',mesi:12,note:'',saldo:r.saldo,aggiornato:today(),storico:[h]});add++}
+    }
+    save();render();dlg.close();toast(add+' aggiunte · '+upd+' aggiornate · '+skip+' a zero saltate'+(bad?' · '+bad+' righe non lette':''));
+  };
   $('#xJ').onclick=()=>{const b=new Blob([JSON.stringify(state,null,1)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='gift-card-backup-'+today()+'.json';document.body.appendChild(a);a.click();a.remove()};
   $('#xC').onclick=async()=>{const rows=[['Emittente','Ultime 4','Saldo','Aggiornato','Usare entro','Note']].concat(state.cards.map(c=>{const s=status(c);return[c.emittente,c.ultime4,String(c.saldo).replace('.',','),c.aggiornato||'',s.end?s.end.toLocaleDateString('it-IT'):'',c.note||'']}));
     try{await navigator.clipboard.writeText(rows.map(r=>r.map(v=>String(v).replace(/\t|\n/g,' ')).join('\t')).join('\n'));toast('Copiato: incollalo nel foglio')}catch(e){toast('Copia non consentita su questo dispositivo')}};
