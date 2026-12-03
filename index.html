@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1d2126">
+<title>Gift card</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+/* VOICE: un portafoglio personale, asciutto e veloce da usare con il pollice
+   IDEA: le carte stanno impilate come in un portafoglio, il totale sopra
+   PICTURE: ogni carta è disegnata come una carta vera, con il saldo grande
+   COLOUR/TYPE: carta avorio, inchiostro grafite, rosso per ciò che scade; font di sistema (offline)
+   LAYOUT: colonna unica da telefono, azioni in basso, scheda dettaglio a tutto schermo */
+:root{color-scheme:light dark;--bg:light-dark(#f3f0ea,#111315);--ink:light-dark(#1b1d20,#ecebe7);--mut:light-dark(#6b6a66,#9c9b96);--line:light-dark(#dcd7cd,#2a2d31);--panel:light-dark(#fffdf9,#1a1d20);--red:#d9412f;--ok:light-dark(#2f6b4f,#7fc4a2);--card1:#2a2f36;--card2:#151719}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+header{padding:calc(20px + env(safe-area-inset-top)) 18px 8px;max-width:640px;margin:0 auto}
+h1{font-size:15px;font-weight:600;margin:0;color:var(--mut)}
+.tot{font-size:clamp(40px,12vw,56px);font-weight:700;line-height:1.05;letter-spacing:-.02em;margin:4px 0 2px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sub{color:var(--mut);font-size:14px}
+main{max-width:640px;margin:0 auto;padding:8px 18px}
+.alert{background:color-mix(in srgb,var(--red) 12%,var(--panel));border:1px solid color-mix(in srgb,var(--red) 35%,transparent);border-radius:14px;padding:12px 14px;margin:12px 0;font-size:15px}
+.wallet{display:grid;gap:14px;margin-top:14px}
+.card{all:unset;box-sizing:border-box;display:block;cursor:pointer;position:relative;aspect-ratio:1.586;max-height:220px;width:100%;border-radius:18px;padding:18px 20px;color:#f4f2ee;background:linear-gradient(135deg,var(--card1),var(--card2));box-shadow:0 1px 0 rgba(255,255,255,.08) inset,0 10px 24px -12px rgba(0,0,0,.55);overflow:hidden}
+.card:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+.card::after{content:"";position:absolute;inset:auto -30% -60% 40%;height:120%;background:radial-gradient(closest-side,rgba(255,255,255,.09),transparent);pointer-events:none}
+.card .em{font-weight:600;font-size:16px;opacity:.95}
+.card .num{position:absolute;left:20px;bottom:18px;font-size:15px;letter-spacing:.12em;opacity:.8;font-variant-numeric:tabular-nums}
+.card .bal{position:absolute;right:20px;bottom:14px;font-size:clamp(26px,8vw,34px);font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.card .meta{font-size:13px;opacity:.7;margin-top:2px}
+.badge{position:absolute;right:16px;top:16px;font-size:12px;font-weight:600;padding:4px 9px;border-radius:99px;background:rgba(255,255,255,.14)}
+.badge.red{background:var(--red);color:#fff}
+.card.zero{filter:grayscale(1);opacity:.55}
+.empty{border:2px dashed var(--line);border-radius:18px;padding:28px 20px;text-align:center;color:var(--mut)}
+details.arch{margin-top:22px}details.arch summary{cursor:pointer;color:var(--mut);padding:8px 0}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 18px calc(12px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-top:1px solid var(--line);display:flex;gap:10px;justify-content:center}
+button,.btn{font:inherit;font-weight:600;min-height:46px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.red{color:var(--red)}
+button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.bar button{flex:1;max-width:300px}
+dialog{border:0;padding:0;width:100%;max-width:640px;max-height:100dvh;height:100dvh;margin:auto;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+@media(min-width:700px){dialog{height:auto;max-height:92dvh;border-radius:20px}}
+.dh{position:sticky;top:0;background:var(--bg);display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;border-bottom:1px solid var(--line);z-index:2}
+.dh h2{flex:1;font-size:18px;margin:0}
+.db{padding:16px 18px 28px}
+label{display:block;font-size:14px;font-weight:600;margin:14px 0 6px}
+input,select{font:inherit;font-size:16px;width:100%;min-height:46px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.hint{font-size:13px;color:var(--mut);margin-top:4px}
+.big{font-size:44px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1;white-space:nowrap}
+.seg{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}.seg button{flex:1}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.hist{list-style:none;padding:0;margin:8px 0 0}
+.hist li{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+.hist .a{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.hist small{color:var(--mut);display:block}
+h3{font-size:16px;margin:26px 0 4px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:12px;display:none;gap:14px;align-items:center;z-index:50;max-width:92vw}
+.toast button{min-height:36px;background:transparent;color:var(--bg);border-color:transparent;text-decoration:underline;padding:0 6px}
+.note{font-size:13px;color:var(--mut);margin-top:26px}
+@media(prefers-reduced-motion:no-preference){.card{transition:transform .15s}.card:active{transform:scale(.98)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Gift card · disponibile</h1>
+  <div class="tot" id="tot">0,00 €</div>
+  <div class="sub" id="sub">Nessuna carta</div>
+</header>
+<main>
+  <div id="alerts"></div>
+  <div class="wallet" id="wallet"></div>
+  <details class="arch" id="archWrap" hidden><summary id="archSum">Carte esaurite</summary><div class="wallet" id="arch"></div></details>
+  <p class="note">I dati restano solo su questo telefono e l'app funziona anche senza rete. Ogni tanto fai un backup da «Altro».</p>
+</main>
+<div class="bar">
+  <button id="bMore">Altro</button>
+  <button class="pri" id="bAdd">+ Aggiungi carta</button>
+</div>
+
+<dialog id="dlg"><div class="dh"><button id="dClose" aria-label="Chiudi">✕</button><h2 id="dTitle"></h2></div><div class="db" id="dBody"></div></dialog>
+<div class="toast" id="toast"><span id="tMsg"></span><button id="tUndo">Annulla</button></div>
+
+<script>
+{
+const KEY='giftcards.v1';
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eur=n=>(Number(n)||0).toLocaleString('it-IT',{style:'currency',currency:'EUR'});
+const pad=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const nowStamp=()=>{const d=new Date();return today()+' '+pad(d.getHours())+':'+pad(d.getMinutes())};
+const parseDay=s=>{if(!s)return null;const[y,m,d]=s.slice(0,10).split('-').map(Number);return new Date(y,m-1,d)};
+const fmtDay=s=>{const d=parseDay(s);return d?d.toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'}):''};
+const num=v=>{const n=parseFloat(String(v).replace(/\./g,'').replace(',','.'));return isFinite(n)?Math.round(n*100)/100:NaN};
+
+let state={cards:[]};
+try{const raw=localStorage.getItem(KEY);if(raw)state=JSON.parse(raw)}catch(e){}
+if(!Array.isArray(state.cards))state.cards=[];
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){toast('Impossibile salvare: memoria del browser non disponibile')}};
+let undoSnap=null;
+const snap=()=>{undoSnap=JSON.stringify(state)};
+
+// fine del periodo di utilizzo: attivazione + mesi di validità
+function useEnd(c){const a=parseDay(c.attivazione);if(!a)return null;const e=new Date(a);e.setMonth(e.getMonth()+(Number(c.mesi)||12));return e}
+// scadenza stampata MM/AA: ultimo giorno del mese
+function cardEnd(c){const m=/^(\d{2})\/(\d{2})$/.exec(c.scadCarta||'');if(!m)return null;return new Date(2000+Number(m[2]),Number(m[1]),0)}
+function status(c){
+  const t=parseDay(today());const ends=[useEnd(c),cardEnd(c)].filter(Boolean);
+  if(!ends.length)return{days:null};
+  const e=new Date(Math.min(...ends));const days=Math.round((e-t)/864e5);
+  return{days,end:e};
+}
+function badge(c){
+  if(c.saldo<=0)return'<span class="badge">Esaurita</span>';
+  const s=status(c);if(s.days==null)return'';
+  if(s.days<0)return'<span class="badge red">Periodo scaduto</span>';
+  if(s.days<=45)return'<span class="badge red">Scade tra '+s.days+' gg</span>';
+  return'';
+}
+function cardHTML(c){
+  return '<button class="card'+(c.saldo<=0?' zero':'')+'" data-id="'+esc(c.id)+'">'+
+  '<div class="em">'+esc(c.emittente||'Gift card')+'</div>'+
+  '<div class="meta">'+(c.aggiornato?'Aggiornata il '+esc(fmtDay(c.aggiornato)):'Saldo da verificare')+'</div>'+
+  badge(c)+'<div class="num">•••• '+esc(c.ultime4||'----')+'</div><div class="bal">'+esc(eur(c.saldo))+'</div></button>';
+}
+function render(){
+  const act=state.cards.filter(c=>c.saldo>0),ex=state.cards.filter(c=>!(c.saldo>0));
+  act.sort((a,b)=>{const x=status(a).days,y=status(b).days;return(x??1e9)-(y??1e9)});
+  const tot=act.reduce((s,c)=>s+(Number(c.saldo)||0),0);
+  $('#tot').textContent=eur(tot);
+  $('#sub').textContent=act.length?act.length+(act.length===1?' carta attiva':' carte attive'):'Nessuna carta attiva';
+  const warn=act.filter(c=>{const d=status(c).days;return d!=null&&d<=45});
+  $('#alerts').innerHTML=warn.length?'<div class="alert"><b>Da spendere presto:</b> '+warn.map(c=>esc(c.emittente||'Carta')+' •••• '+esc(c.ultime4)+' ('+esc(eur(c.saldo))+(status(c).days<0?', periodo scaduto':', '+status(c).days+' gg')+')').join(' · ')+'</div>':'';
+  $('#wallet').innerHTML=act.length?act.map(cardHTML).join(''):'<div class="empty">Nessuna carta con saldo.<br>Tocca «+ Aggiungi carta» per inserire la prima.</div>';
+  $('#archWrap').hidden=!ex.length;$('#archSum').textContent='Carte esaurite ('+ex.length+')';
+  $('#arch').innerHTML=ex.map(cardHTML).join('');
+}
+document.addEventListener('click',e=>{const b=e.target.closest('.card');if(b)openCard(b.dataset.id)});
+
+const dlg=$('#dlg');
+function openDlg(title,html){$('#dTitle').textContent=title;$('#dBody').innerHTML=html;if(!dlg.open)dlg.showModal();$('#dBody').scrollTop=0}
+$('#dClose').onclick=()=>dlg.close();
+
+function formHTML(c){
+  c=c||{mesi:12,attivazione:today()};
+  return '<form id="f">'+
+  '<label for="fEm">Emittente</label><input id="fEm" list="ems" required value="'+esc(c.emittente||'')+'" placeholder="Es. Epipoli MyGiftCard">'+
+  '<datalist id="ems"><option value="Epipoli MyGiftCard"><option value="Amazon"><option value="Decathlon"><option value="IKEA"><option value="Zalando"></datalist>'+
+  '<div class="row"><div><label for="fL4">Ultime 4 cifre</label><input id="fL4" inputmode="numeric" pattern="\\d{4}" maxlength="4" required value="'+esc(c.ultime4||'')+'"></div>'+
+  '<div><label for="fSc">Scadenza carta</label><input id="fSc" placeholder="MM/AA" pattern="\\d{2}/\\d{2}" maxlength="5" value="'+esc(c.scadCarta||'')+'"></div></div>'+
+  '<div class="hint">Solo le ultime 4 cifre: il numero completo e il codice non servono qui.</div>'+
+  '<div class="row"><div><label for="fAt">Data attivazione</label><input id="fAt" type="date" value="'+esc(c.attivazione||'')+'"></div>'+
+  '<div><label for="fMe">Mesi di utilizzo</label><input id="fMe" type="number" min="1" max="120" value="'+esc(c.mesi||12)+'"></div></div>'+
+  '<div class="hint">Le Epipoli si usano entro 12 mesi dall\'attivazione: l\'app ti avvisa 45 giorni prima.</div>'+
+  (c.id?'':'<label for="fSa">Saldo attuale (€)</label><input id="fSa" inputmode="decimal" required placeholder="Es. 50,00">')+
+  '<label for="fNo">Note</label><input id="fNo" value="'+esc(c.note||'')+'" placeholder="Es. regalo Natale, dove si usa">'+
+  '<div class="acts"><button class="pri" type="submit">'+(c.id?'Salva modifiche':'Aggiungi')+'</button></div></form>';
+}
+function readForm(){return{emittente:$('#fEm').value.trim(),ultime4:$('#fL4').value.trim(),scadCarta:$('#fSc').value.trim(),attivazione:$('#fAt').value,mesi:Number($('#fMe').value)||12,note:$('#fNo').value.trim()}}
+$('#bAdd').onclick=()=>{
+  openDlg('Nuova carta',formHTML());
+  $('#f').onsubmit=e=>{e.preventDefault();const s=num($('#fSa').value);if(isNaN(s)||s<0){toast('Saldo non valido');return}
+    const c=Object.assign(readForm(),{id:'c'+Date.now().toString(36),saldo:s,aggiornato:today(),storico:[{d:nowStamp(),tipo:'Saldo iniziale',importo:s,saldo:s}]});
+    snap();state.cards.push(c);save();render();dlg.close();toast('Carta aggiunta')};
+};
+
+let mode='spesa';
+function openCard(id){
+  const c=state.cards.find(x=>x.id===id);if(!c)return;
+  const s=status(c);
+  const lab={spesa:'Quanto hai speso (€)',saldo:'Saldo letto sul sito (€)',ricarica:'Importo da aggiungere (€)'}[mode];
+  openDlg((c.emittente||'Carta')+' •••• '+c.ultime4,
+  '<div class="sub">Saldo</div><div class="big">'+esc(eur(c.saldo))+'</div>'+
+  '<div class="sub">'+(c.aggiornato?'Aggiornato il '+esc(fmtDay(c.aggiornato)):'')+(s.end?' · Da usare entro il '+esc(s.end.toLocaleDateString('it-IT')):'')+'</div>'+
+  '<div class="seg" role="group" aria-label="Tipo di movimento">'+
+  ['spesa','saldo','ricarica'].map(m=>'<button type="button" data-m="'+m+'" aria-pressed="'+(m===mode)+'">'+{spesa:'Ho speso',saldo:'Imposta saldo',ricarica:'Aggiungi'}[m]+'</button>').join('')+'</div>'+
+  '<form id="mv"><label for="mA">'+lab+'</label><input id="mA" inputmode="decimal" required autocomplete="off">'+
+  '<label for="mN">Nota</label><input id="mN" placeholder="Es. spesa Esselunga" autocomplete="off">'+
+  '<div class="acts"><button class="pri" type="submit">Registra</button></div></form>'+
+  '<div class="acts"><a class="btn" href="https://www.getmybalance.com/" target="_blank" rel="noopener">Controlla saldo online ↗</a></div>'+
+  '<div class="hint">Sul sito inserisci tu numero e codice, poi torna qui e usa «Imposta saldo».</div>'+
+  '<h3>Movimenti</h3><ul class="hist">'+((c.storico||[]).slice().reverse().map(h=>'<li><span>'+esc(h.tipo)+(h.nota?'<small>'+esc(h.nota)+'</small>':'')+'<small>'+esc(h.d)+'</small></span><span class="a">'+esc(h.tipo==='Spesa'?'− '+eur(h.importo):eur(h.importo))+'<small>saldo '+esc(eur(h.saldo))+'</small></span></li>').join('')||'<li>Nessun movimento</li>')+'</ul>'+
+  (c.note?'<p class="hint">Note: '+esc(c.note)+'</p>':'')+
+  '<div class="acts"><button id="cEd">Modifica dati</button><button class="red" id="cDel">Elimina carta</button></div>');
+  document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;openCard(id)});
+  $('#mv').onsubmit=e=>{e.preventDefault();const a=num($('#mA').value);if(isNaN(a)||a<0){toast('Importo non valido');return}
+    let ns=c.saldo;if(mode==='spesa'){if(a>c.saldo+0.001){toast('Supera il saldo di '+eur(c.saldo));return}ns=c.saldo-a}else if(mode==='saldo')ns=a;else ns=c.saldo+a;
+    ns=Math.round(ns*100)/100;snap();
+    c.storico=c.storico||[];c.storico.push({d:nowStamp(),tipo:{spesa:'Spesa',saldo:'Saldo verificato',ricarica:'Aggiunta'}[mode],importo:a,saldo:ns,nota:$('#mN').value.trim()});
+    if(c.storico.length>200)c.storico=c.storico.slice(-200);
+    c.saldo=ns;c.aggiornato=today();save();render();openCard(id);toast('Registrato · saldo '+eur(ns))};
+  $('#cEd').onclick=()=>{openDlg('Modifica carta',formHTML(c));$('#f').onsubmit=e=>{e.preventDefault();snap();Object.assign(c,readForm());save();render();openCard(id);toast('Dati aggiornati')}};
+  $('#cDel').onclick=()=>{const b=$('#cDel');if(b.dataset.sure){snap();state.cards=state.cards.filter(x=>x.id!==id);save();render();dlg.close();toast('Carta eliminata')}else{b.dataset.sure=1;b.textContent='Tocca di nuovo per eliminare'}};
+}
+
+$('#bMore').onclick=()=>{
+  openDlg('Altro',
+  '<h3>Backup</h3><p class="hint">Salva una copia dei dati: se cambi telefono o cancelli i dati del browser la ripristini da qui.</p>'+
+  '<div class="acts"><button id="xJ">Scarica backup</button><button id="xC">Copia per Google Sheets</button></div>'+
+  '<label for="xF">Ripristina da backup</label><input id="xF" type="file" accept=".json,application/json">'+
+  '<h3>Installazione</h3><p class="hint">In Chrome su Android: menu ⋮ → «Installa app» o «Aggiungi a schermata Home». Poi funziona anche offline.</p>'+
+  '<div class="acts" id="instWrap"></div>');
+  if(deferred){$('#instWrap').innerHTML='<button class="pri" id="inst">Installa ora</button>';$('#inst').onclick=async()=>{deferred.prompt();deferred=null;$('#instWrap').innerHTML=''}}
+  $('#xJ').onclick=()=>{const b=new Blob([JSON.stringify(state,null,1)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='gift-card-backup-'+today()+'.json';document.body.appendChild(a);a.click();a.remove()};
+  $('#xC').onclick=async()=>{const rows=[['Emittente','Ultime 4','Saldo','Aggiornato','Usare entro','Note']].concat(state.cards.map(c=>{const s=status(c);return[c.emittente,c.ultime4,String(c.saldo).replace('.',','),c.aggiornato||'',s.end?s.end.toLocaleDateString('it-IT'):'',c.note||'']}));
+    try{await navigator.clipboard.writeText(rows.map(r=>r.map(v=>String(v).replace(/\t|\n/g,' ')).join('\t')).join('\n'));toast('Copiato: incollalo nel foglio')}catch(e){toast('Copia non consentita su questo dispositivo')}};
+  $('#xF').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.cards))throw 0;snap();state=d;save();render();dlg.close();toast('Backup ripristinato')}catch(err){toast('File di backup non valido')}};
+};
+
+let tT;
+function toast(m){$('#tMsg').textContent=m;$('#tUndo').style.display=undoSnap?'':'none';$('#toast').style.display='flex';clearTimeout(tT);tT=setTimeout(()=>{$('#toast').style.display='none';undoSnap=null},5000)}
+$('#tUndo').onclick=()=>{if(!undoSnap)return;state=JSON.parse(undoSnap);undoSnap=null;save();render();if(dlg.open)dlg.close();$('#toast').style.display='none'};
+
+let deferred=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+render();
+}
+</script>
+</body>
+</html>
