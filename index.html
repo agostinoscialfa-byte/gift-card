@@ -71,6 +71,8 @@ h3{font-size:16px;margin:26px 0 4px}
 .pick span:nth-child(2){flex:1}.pick small{display:block;color:var(--mut);font-size:13px}
 .pv{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .chk{display:flex;gap:10px;align-items:flex-start;font-weight:400}.chk input{width:20px;min-height:20px;margin-top:2px;flex:none}
+.sortbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:12px;font-size:14px;color:var(--mut)}.sortbar span{margin-right:4px}
+.sortbar button{min-height:38px;padding:0 12px;font-size:14px;border-radius:99px}.sortbar button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .note{font-size:13px;color:var(--mut);margin-top:26px}
 @media(prefers-reduced-motion:no-preference){.card{transition:transform .15s}.card:active{transform:scale(.98)}}
 </style>
@@ -83,6 +85,7 @@ h3{font-size:16px;margin:26px 0 4px}
 </header>
 <main>
   <div id="alerts"></div>
+  <div class="sortbar" role="group" aria-label="Ordina carte"><span>Ordina per</span><button type="button" data-sort="saldo">Saldo</button><button type="button" data-sort="ultime4">Ultime 4 cifre</button><button type="button" data-sort="scadenza">Scadenza</button></div>
   <div class="wallet" id="wallet"></div>
   <details class="arch" id="archWrap" hidden><summary id="archSum">Carte esaurite</summary><div class="wallet" id="arch"></div></details>
   <p class="note">I dati restano solo su questo telefono e l'app funziona anche senza rete. Ogni tanto fai un backup da «Altro».</p>
@@ -141,7 +144,9 @@ function cardHTML(c){
 }
 function render(){
   const act=state.cards.filter(c=>c.saldo>0),ex=state.cards.filter(c=>!(c.saldo>0));
-  act.sort((a,b)=>(Number(b.saldo)||0)-(Number(a.saldo)||0));
+  const so=state.sort||'saldo';
+  act.sort(so==='ultime4'?(a,b)=>String(a.ultime4).localeCompare(String(b.ultime4)):so==='scadenza'?(a,b)=>(status(a).days??1e9)-(status(b).days??1e9)||(b.saldo-a.saldo):(a,b)=>(Number(b.saldo)||0)-(Number(a.saldo)||0));
+  document.querySelectorAll('[data-sort]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.sort===so)));
   const tot=act.reduce((s,c)=>s+(Number(c.saldo)||0),0);
   $('#tot').textContent=eur(tot);
   $('#sub').textContent=act.length?act.length+(act.length===1?' carta attiva':' carte attive'):'Nessuna carta attiva';
@@ -151,7 +156,7 @@ function render(){
   $('#archWrap').hidden=!ex.length;$('#archSum').textContent='Carte esaurite ('+ex.length+')';
   $('#arch').innerHTML=ex.map(cardHTML).join('');
 }
-document.addEventListener('click',e=>{const b=e.target.closest('.card');if(b)openCard(b.dataset.id)});
+document.addEventListener('click',e=>{const b=e.target.closest('.card');if(b)openCard(b.dataset.id);const t=e.target.closest('[data-sort]');if(t){state.sort=t.dataset.sort;save();render()}});
 
 const dlg=$('#dlg');
 function openDlg(title,html){$('#dTitle').textContent=title;$('#dBody').innerHTML=html;if(!dlg.open)dlg.showModal();$('#dBody').scrollTop=0}
