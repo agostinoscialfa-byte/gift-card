@@ -170,7 +170,7 @@ function formHTML(c){
   '<div class="acts"><button type="button" id="scanCard">📷 Scansiona carta</button></div>'+
   '<div class="hint">La scansione prova a leggere numero e scadenza sul dispositivo. Controlla sempre i risultati; non vengono salvate fotografie, numero completo o codice di sicurezza.</div>'+
   '<input type="file" id="scanFile" accept="image/*" capture="environment" hidden>'+
-  '<div id="scanStatus" class="hint" role="status"></div>'+
+  '<div id="scanStatus" class="hint" role="status" aria-live="polite"></div>'+
   '<div class="row"><div><label for="fL4">Ultime 4 cifre</label><input id="fL4" inputmode="numeric" pattern="\\d{4}" maxlength="4" required value="'+esc(c.ultime4||'')+'"></div>'+
   '<div><label for="fSc">Scadenza carta</label><input id="fSc" placeholder="MM/AA" pattern="\\d{2}/\\d{2}" maxlength="5" value="'+esc(c.scadCarta||'')+'"></div></div>'+
   '<div class="hint">Solo le ultime 4 cifre: il numero completo e il codice non servono qui.</div>'+
@@ -200,8 +200,8 @@ function setupScan(){
   button.onclick=()=>file.click();
   file.onchange=async()=>{
     const photo=file.files&&file.files[0];if(!photo)return;
-    if(!photo.type.startsWith('image/')){status.textContent='Seleziona una fotografia';return}
-    button.disabled=true;status.textContent='Lettura della fotografia in corso…';
+    if(!photo.type.startsWith('image/')){status.textContent='Seleziona una fotografia';return}const preview=document.createElement('img');preview.alt='Anteprima della foto, non salvata';preview.style.cssText='display:block;width:100%;max-height:210px;object-fit:contain;margin:12px 0;border-radius:10px';preview.src=URL.createObjectURL(photo);status.replaceChildren(preview,document.createTextNode(' Foto acquisita. Lettura in corso…'));
+    button.disabled=true;status.append(document.createTextNode(' Attendi qualche secondo.'));
     let worker;
     try{
       const t=await loadOCR();
@@ -214,9 +214,9 @@ function setupScan(){
       const expiry=(raw.match(/(?:0[1-9]|1[0-2])\\s*[\\/\\-]\\s*\\d{2}/)||[])[0];
       if(number)$('#fL4').value=number.slice(-4);
       if(expiry)$('#fSc').value=expiry.replace(/\\s/g,'').replace('-','/');
-      status.textContent=(number?'Ultime quattro cifre lette. ':'Numero non riconosciuto. ')+(expiry?'Scadenza letta. ':'Scadenza non riconosciuta. ')+'Verifica i campi prima di salvare.';
-    }catch(e){status.textContent='Scansione non riuscita: '+e.message+'. Puoi inserire i dati manualmente.'}
-    finally{if(worker)await worker.terminate().catch(()=>{});button.disabled=false;file.value=''}
+      status.append(document.createTextNode(' '+(number?'Ultime quattro cifre lette. ':'Numero non riconosciuto. ')+(expiry?'Scadenza letta. ':'Scadenza non riconosciuta. ')+'Verifica i campi prima di salvare.'));
+    }catch(e){status.append(document.createTextNode(' Scansione non riuscita: '+e.message+'. Puoi inserire i dati manualmente.'))}
+    finally{if(worker)await worker.terminate().catch(()=>{});button.disabled=false;file.value='';if(preview.src.startsWith('blob:'))URL.revokeObjectURL(preview.src)}
   };
 }
 function readForm(){return{emittente:$('#fEm').value.trim(),ultime4:$('#fL4').value.trim(),scadCarta:$('#fSc').value.trim(),attivazione:$('#fAt').value,mesi:Number($('#fMe').value)||12,note:$('#fNo').value.trim()}}
