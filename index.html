@@ -167,6 +167,10 @@ function formHTML(c){
   return '<form id="f">'+
   '<label for="fEm">Emittente</label><input id="fEm" list="ems" required value="'+esc(c.emittente||'')+'" placeholder="Es. Epipoli MyGiftCard">'+
   '<datalist id="ems"><option value="Epipoli MyGiftCard"><option value="Amazon"><option value="Decathlon"><option value="IKEA"><option value="Zalando"></datalist>'+
+  '<div class="acts"><button type="button" id="scanCard">📷 Scansiona carta</button></div>'+
+  '<div class="hint">La scansione prova a leggere numero e scadenza sul dispositivo. Controlla sempre i risultati; non vengono salvate fotografie, numero completo o codice di sicurezza.</div>'+
+  '<input type="file" id="scanFile" accept="image/*" capture="environment" hidden>'+
+  '<div id="scanStatus" class="hint" role="status"></div>'+
   '<div class="row"><div><label for="fL4">Ultime 4 cifre</label><input id="fL4" inputmode="numeric" pattern="\\d{4}" maxlength="4" required value="'+esc(c.ultime4||'')+'"></div>'+
   '<div><label for="fSc">Scadenza carta</label><input id="fSc" placeholder="MM/AA" pattern="\\d{2}/\\d{2}" maxlength="5" value="'+esc(c.scadCarta||'')+'"></div></div>'+
   '<div class="hint">Solo le ultime 4 cifre: il numero completo e il codice non servono qui.</div>'+
@@ -177,9 +181,47 @@ function formHTML(c){
   '<label for="fNo">Note</label><input id="fNo" value="'+esc(c.note||'')+'" placeholder="Es. regalo Natale, dove si usa">'+
   '<div class="acts"><button class="pri" type="submit">'+(c.id?'Salva modifiche':'Aggiungi')+'</button></div></form>';
 }
+// OCR locale: la libreria viene scaricata al primo utilizzo; la foto non è inviata al nostro server.
+let ocrLoader=null;
+function loadOCR(){
+  if(window.Tesseract)return Promise.resolve(window.Tesseract);
+  if(!ocrLoader)ocrLoader=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    script.onload=()=>window.Tesseract?resolve(window.Tesseract):reject(new Error('OCR non disponibile'));
+    script.onerror=()=>reject(new Error('Connessione necessaria per caricare il lettore OCR'));
+    document.head.appendChild(script);
+  }).catch(e=>{ocrLoader=null;throw e});
+  return ocrLoader;
+}
+function setupScan(){
+  const button=$('#scanCard'),file=$('#scanFile'),status=$('#scanStatus');
+  if(!button||!file)return;
+  button.onclick=()=>file.click();
+  file.onchange=async()=>{
+    const photo=file.files&&file.files[0];if(!photo)return;
+    if(!photo.type.startsWith('image/')){status.textContent='Seleziona una fotografia';return}
+    button.disabled=true;status.textContent='Lettura della fotografia in corso…';
+    let worker;
+    try{
+      const t=await loadOCR();
+      worker=await t.createWorker('eng');
+      const result=await worker.recognize(photo);
+      const raw=result.data.text||'';
+      const compact=raw.replace(/[^0-9]/g,'');
+      const candidates=[...raw.matchAll(/(?:\\d[ -]?){15}\\d/g)].map(m=>m[0].replace(/\\D/g,''));
+      const number=candidates.find(n=>n.length===16)||((compact.match(/\\d{16}/)||[])[0]);
+      const expiry=(raw.match(/(?:0[1-9]|1[0-2])\\s*[\\/\\-]\\s*\\d{2}/)||[])[0];
+      if(number)$('#fL4').value=number.slice(-4);
+      if(expiry)$('#fSc').value=expiry.replace(/\\s/g,'').replace('-','/');
+      status.textContent=(number?'Ultime quattro cifre lette. ':'Numero non riconosciuto. ')+(expiry?'Scadenza letta. ':'Scadenza non riconosciuta. ')+'Verifica i campi prima di salvare.';
+    }catch(e){status.textContent='Scansione non riuscita: '+e.message+'. Puoi inserire i dati manualmente.'}
+    finally{if(worker)await worker.terminate().catch(()=>{});button.disabled=false;file.value=''}
+  };
+}
 function readForm(){return{emittente:$('#fEm').value.trim(),ultime4:$('#fL4').value.trim(),scadCarta:$('#fSc').value.trim(),attivazione:$('#fAt').value,mesi:Number($('#fMe').value)||12,note:$('#fNo').value.trim()}}
 $('#bAdd').onclick=()=>{
-  openDlg('Nuova carta',formHTML());
+  openDlg('Nuova carta',formHTML());setupScan();
   $('#f').onsubmit=e=>{e.preventDefault();const s=num($('#fSa').value);if(isNaN(s)||s<0){toast('Saldo non valido');return}
     const c=Object.assign(readForm(),{id:'c'+Date.now().toString(36),saldo:s,aggiornato:today(),storico:[{d:nowStamp(),tipo:'Saldo iniziale',importo:s,saldo:s}]});
     snap();state.cards.push(c);save();render();dlg.close();toast('Carta aggiunta')};
@@ -245,7 +287,7 @@ function openCard(id){
     c.storico=c.storico||[];c.storico.push({d:nowStamp(),tipo:{spesa:'Spesa',saldo:'Saldo verificato',ricarica:'Aggiunta'}[mode],importo:a,saldo:ns,nota:$('#mN').value.trim()});
     if(c.storico.length>200)c.storico=c.storico.slice(-200);
     c.saldo=ns;c.aggiornato=today();save();render();openCard(id);toast('Registrato · saldo '+eur(ns))};
-  $('#cEd').onclick=()=>{openDlg('Modifica carta',formHTML(c));$('#f').onsubmit=e=>{e.preventDefault();snap();Object.assign(c,readForm());save();render();openCard(id);toast('Dati aggiornati')}};
+  $('#cEd').onclick=()=>{openDlg('Modifica carta',formHTML(c));setupScan();$('#f').onsubmit=e=>{e.preventDefault();snap();Object.assign(c,readForm());save();render();openCard(id);toast('Dati aggiornati')}};
   $('#cDel').onclick=()=>{const b=$('#cDel');if(b.dataset.sure){snap();state.cards=state.cards.filter(x=>x.id!==id);save();render();dlg.close();toast('Carta eliminata')}else{b.dataset.sure=1;b.textContent='Tocca di nuovo per eliminare'}};
 }
 
