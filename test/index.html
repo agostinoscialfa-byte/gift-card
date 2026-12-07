@@ -75,7 +75,7 @@ h3{font-size:16px;margin:26px 0 4px}
 .sortbar button{min-height:38px;padding:0 12px;font-size:14px;border-radius:99px}.sortbar button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .note{font-size:13px;color:var(--mut);margin-top:26px}
 @media(prefers-reduced-motion:no-preference){.card{transition:transform .15s}.card:active{transform:scale(.98)}}
-#cancelScan[hidden],#copyCardNumber[hidden],#copySecurityCode[hidden],#manualCardCopy[hidden]{display:none}
+#cancelScan[hidden],#copyCardNumber[hidden],#copySecurityCode[hidden],#manualCardCopy[hidden],#showSecurityCode[hidden],#securityCodePreview[hidden],#androidBrowserHelp[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -86,6 +86,7 @@ h3{font-size:16px;margin:26px 0 4px}
 </header>
 <main>
   <div id="alerts"></div>
+  <div class="acts" id="androidBrowserHelp" hidden><a class="btn" id="openChrome">Apri il portafoglio in Chrome ↗</a></div>
   <div class="sortbar" role="group" aria-label="Ordina carte"><span>Ordina per</span><button type="button" data-sort="saldo">Saldo</button><button type="button" data-sort="ultime4">Ultime 4 cifre</button><button type="button" data-sort="scadenza">Scadenza</button></div>
   <div class="wallet" id="wallet"></div>
   <details class="arch" id="archWrap" hidden><summary id="archSum">Carte esaurite</summary><div class="wallet" id="arch"></div></details>
@@ -103,6 +104,13 @@ h3{font-size:16px;margin:26px 0 4px}
 <script>
 {
 const BALANCE_URL='https://www.ilmiosaldo.it/';
+const TEST_WALLET_URL='https://agostinoscialfa-byte.github.io/gift-card/test/';
+function chromeLink(url){
+  const destination=new URL(url);
+  return 'intent://'+destination.host+destination.pathname+destination.search+
+    '#Intent;scheme=https;action=android.intent.action.VIEW;package=com.android.chrome;'+
+    'S.browser_fallback_url='+encodeURIComponent(url)+';end';
+}
 const KEY='giftcards.scan-test.v1';
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -234,7 +242,8 @@ function formHTML(c){
   '<div class="hint">Fotografa il numero sul fronte e il codice sotto PREPAID sul retro. Puoi copiarli separatamente. Nel portafoglio si salvano solo le ultime quattro cifre e la scadenza lette.</div>'+
   '<input type="file" id="scanFile" accept="image/*" capture="environment" hidden>'+
   '<div id="scanStatus" class="hint" role="status" aria-live="polite"></div>'+
-  '<div class="acts"><button type="button" id="copyCardNumber" hidden>Copia numero (16 cifre)</button><button type="button" id="copySecurityCode" hidden>Copia codice (6 cifre)</button></div>'+
+  '<div class="acts"><button type="button" id="copyCardNumber" hidden>Copia numero (16 cifre)</button><button type="button" id="copySecurityCode" hidden>Copia codice (6 cifre)</button><button type="button" id="showSecurityCode" aria-expanded="false" aria-controls="securityCodePreview" hidden>Mostra codice</button></div>'+
+  '<p id="securityCodePreview" class="hint" hidden>Codice da digitare: <strong id="visibleSecurityCode"></strong></p>'+
   '<div id="manualCardCopy" hidden><label for="temporaryCardNumber">Tieni premuto il numero e tocca Copia</label>'+
   '<input id="temporaryCardNumber" type="text" inputmode="none" autocomplete="off" readonly></div>'+
   '<div id="copyStatus" class="hint" role="status" aria-live="polite"></div>'+
@@ -245,7 +254,7 @@ function formHTML(c){
   '<div><label for="fMe">Mesi di utilizzo</label><input id="fMe" type="number" min="1" max="120" value="'+esc(c.mesi||12)+'"></div></div>'+
   '<div class="hint">Le Epipoli si usano entro 12 mesi dall\'attivazione: l\'app ti avvisa 45 giorni prima.</div>'+
   (c.id?'':'<div class="acts"><a class="btn" href="'+BALANCE_URL+'" target="_blank" rel="noopener noreferrer">Apri Get My Balance ↗</a></div>'+
-  '<div class="hint">Verifica il saldo sul sito dell’emittente, poi riportalo qui.</div>'+
+  '<div class="hint">Il saldo si apre in un’altra scheda. Usa il selettore schede di Chrome per tornare qui. Per fare un solo passaggio, copia il numero e mostra il codice prima di aprire il sito.</div>'+
   '<label for="fSa">Saldo attuale (€)</label><input id="fSa" inputmode="decimal" required placeholder="Es. 50,00">')+
   '<label for="fNo">Note</label><input id="fNo" value="'+esc(c.note||'')+'" placeholder="Es. regalo Natale, dove si usa">'+
   '<div class="acts"><button class="pri" type="submit">'+(c.id?'Salva modifiche':'Aggiungi')+'</button></div></form>';
@@ -358,7 +367,16 @@ function setupScan(){
     ['#scanFront','#scanBack','#cancelScan','#scanFile','#scanStatus','#fL4','#fSc'].map($);
   const [copyNumber,copyCode,copyStatus,manual,temporary]=
     ['#copyCardNumber','#copySecurityCode','#copyStatus','#manualCardCopy','#temporaryCardNumber'].map($);
+  const [showCode,codePreview,visibleCode]=
+    ['#showSecurityCode','#securityCodePreview','#visibleSecurityCode'].map($);
   let side,number='',code='',copyTimer;
+  function showCodePreview(reveal){
+    visibleCode.textContent=reveal?code:'';
+    codePreview.hidden=!reveal;
+    showCode.textContent=reveal?'Nascondi codice':'Mostra codice';
+    showCode.setAttribute('aria-expanded',String(reveal));
+  }
+  showCode.onclick=()=>{if(code)showCodePreview(codePreview.hidden)};
   function clearManualCopy(){
     temporary.value='';
     manual.hidden=true;
@@ -367,7 +385,8 @@ function setupScan(){
     clearTimeout(copyTimer);
     number=code='';
     clearManualCopy();
-    copyNumber.hidden=copyCode.hidden=true;
+    copyNumber.hidden=copyCode.hidden=showCode.hidden=true;
+    showCodePreview(false);
     copyStatus.textContent='';
   };
   async function copyValue(getValue,label){
@@ -404,7 +423,8 @@ function setupScan(){
     const controller=new AbortController();
     scanSession=controller;
     clearManualCopy();
-    front.disabled=back.disabled=copyNumber.disabled=copyCode.disabled=true;
+    showCodePreview(false);
+    front.disabled=back.disabled=copyNumber.disabled=copyCode.disabled=showCode.disabled=true;
     cancel.hidden=false;
     const report=message=>{status.textContent=side+' · '+message};
     const originalLast4=last4.value,originalExpiry=expiry.value;
@@ -423,7 +443,7 @@ function setupScan(){
         if(scannedNumber)number=scannedNumber;
         if(scannedCode)code=scannedCode;
         copyNumber.hidden=!number;
-        copyCode.hidden=!code;
+        copyCode.hidden=showCode.hidden=!code;
         copyStatus.textContent='I dati da copiare restano disponibili per due minuti o fino a quando chiudi il modulo.';
         clearTimeout(copyTimer);
         copyTimer=setTimeout(()=>{
@@ -444,7 +464,7 @@ function setupScan(){
       if(dlg.open&&file.isConnected)report(error.message+'. Puoi riprovare o inserire i dati a mano.');
     }finally{
       if(scanSession===controller)scanSession=null;
-      front.disabled=back.disabled=copyNumber.disabled=copyCode.disabled=false;
+      front.disabled=back.disabled=copyNumber.disabled=copyCode.disabled=showCode.disabled=false;
       cancel.hidden=true;
     }
   };
@@ -561,6 +581,10 @@ $('#tUndo').onclick=()=>{if(!undoSnap)return;state=JSON.parse(undoSnap);undoSnap
 let deferred=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e});
 // No service worker for isolated test.
+if(/Android/i.test(navigator.userAgent)){
+  $('#openChrome').href=chromeLink(TEST_WALLET_URL);
+  $('#androidBrowserHelp').hidden=false;
+}
 const walletControls=[...document.querySelectorAll('.bar button,[data-sort]')];
 walletControls.forEach(control=>{control.disabled=true});
 $('#sub').textContent='Carico il portafoglio…';
