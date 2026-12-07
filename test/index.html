@@ -209,9 +209,9 @@ function setupScan(){
       const result=await worker.recognize(photo);
       const raw=result.data.text||'';
       const compact=raw.replace(/[^0-9]/g,'');
-      const candidates=[...raw.matchAll(/(?:\\d[ -]?){15}\\d/g)].map(m=>m[0].replace(/\\D/g,''));
-      const number=candidates.find(n=>n.length===16)||((compact.match(/\\d{16}/)||[])[0]);
-      const expiry=(raw.match(/(?:0[1-9]|1[0-2])\\s*[\\/\\-]\\s*\\d{2}/)||[])[0];
+      const candidates=[...raw.matchAll(/(?:\d[ -]?){15}\d/g)].map(m=>m[0].replace(/\D/g,''));
+      const number=candidates.find(n=>n.length===16)||((compact.match(/\d{16}/)||[])[0]);
+      const expiry=(raw.match(/(?:0[1-9]|1[0-2])\s*[\/-]\s*\d{2}/)||[])[0];
       if(number)$('#fL4').value=number.slice(-4);
       if(expiry)$('#fSc').value=expiry.replace(/\\s/g,'').replace('-','/');
       status.append(document.createTextNode(' '+(number?'Ultime quattro cifre lette. ':'Numero non riconosciuto. ')+(expiry?'Scadenza letta. ':'Scadenza non riconosciuta. ')+'Verifica i campi prima di salvare.'));
