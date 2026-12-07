@@ -88,7 +88,7 @@ h3{font-size:16px;margin:26px 0 4px}
   <div class="sortbar" role="group" aria-label="Ordina carte"><span>Ordina per</span><button type="button" data-sort="saldo">Saldo</button><button type="button" data-sort="ultime4">Ultime 4 cifre</button><button type="button" data-sort="scadenza">Scadenza</button></div>
   <div class="wallet" id="wallet"></div>
   <details class="arch" id="archWrap" hidden><summary id="archSum">Carte esaurite</summary><div class="wallet" id="arch"></div></details>
-  <p class="note">I dati restano solo su questo telefono e l'app funziona anche senza rete. Ogni tanto fai un backup da «Altro».</p>
+  <p class="note">Il portafoglio è cifrato in questo browser. La prima scansione richiede Internet. Da «Altro» puoi scaricare un backup JSON leggibile.</p>
 </main>
 <div class="bar">
   <button id="bMore">Altro</button>
@@ -101,6 +101,7 @@ h3{font-size:16px;margin:26px 0 4px}
 
 <script>
 {
+const BALANCE_URL='https://www.ilmiosaldo.it/';
 const KEY='giftcards.scan-test.v1';
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -112,10 +113,64 @@ const parseDay=s=>{if(!s)return null;const[y,m,d]=s.slice(0,10).split('-').map(N
 const fmtDay=s=>{const d=parseDay(s);return d?d.toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'}):''};
 const num=v=>{const n=parseFloat(String(v).replace(/\./g,'').replace(',','.'));return isFinite(n)?Math.round(n*100)/100:NaN};
 
-let state={cards:[]};
-try{const raw=localStorage.getItem(KEY);if(raw)state=JSON.parse(raw)}catch(e){}
-if(!Array.isArray(state.cards))state.cards=[];
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){toast('Impossibile salvare: memoria del browser non disponibile')}};
+let state={cards:[]}, walletKey, walletDb;
+let writeQueue=Promise.resolve();
+
+function openWallet(){
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open(KEY,1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('wallet');
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+}
+function walletRequest(mode,operation){
+  return new Promise((resolve,reject)=>{
+    const tx=walletDb.transaction('wallet',mode);
+    const request=operation(tx.objectStore('wallet'));
+    tx.oncomplete=()=>resolve(request.result);
+    tx.onabort=()=>reject(tx.error);
+  });
+}
+async function persist(serialized){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},walletKey,new TextEncoder().encode(serialized));
+  await walletRequest('readwrite',store=>store.put({iv,data},'cards'));
+}
+async function loadWallet(){
+  walletDb=await openWallet();
+  let key=await walletRequest('readonly',store=>store.get('key'));
+  const encrypted=await walletRequest('readonly',store=>store.get('cards'));
+  if(!key && encrypted)throw new Error('Chiave mancante');
+  if(!key){
+    const generated=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+    try{
+      await walletRequest('readwrite',store=>store.add(generated,'key'));
+      key=generated;
+    }catch(error){
+      if(error.name!=='ConstraintError')throw error;
+      key=await walletRequest('readonly',store=>store.get('key'));
+    }
+  }
+  walletKey=key;
+  const legacy=localStorage.getItem(KEY);
+  if(encrypted){
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:encrypted.iv},walletKey,encrypted.data);
+    state=JSON.parse(new TextDecoder().decode(plain));
+  }else if(legacy){
+    state=JSON.parse(legacy);
+    if(!Array.isArray(state?.cards))throw new Error('Dati non validi');
+    await persist(JSON.stringify(state));
+  }
+  if(!Array.isArray(state?.cards))throw new Error('Dati non validi');
+  if(legacy)localStorage.removeItem(KEY);
+}
+function save(){
+  const serialized=JSON.stringify(state);
+  writeQueue=writeQueue.then(()=>persist(serialized)).catch(()=>{
+    toast('Salvataggio non riuscito. Esporta un backup da Altro prima di chiudere.');
+  });
+}
 let undoSnap=null;
 const snap=()=>{undoSnap=JSON.stringify(state)};
 
@@ -159,7 +214,9 @@ function render(){
 document.addEventListener('click',e=>{const b=e.target.closest('.card');if(b)openCard(b.dataset.id);const t=e.target.closest('[data-sort]');if(t){state.sort=t.dataset.sort;save();render()}});
 
 const dlg=$('#dlg');
-function openDlg(title,html){$('#dTitle').textContent=title;$('#dBody').innerHTML=html;if(!dlg.open)dlg.showModal();$('#dBody').scrollTop=0}
+let scanSession;
+dlg.addEventListener('close',()=>{if(!dlg.open)scanSession?.abort()});
+function openDlg(title,html){scanSession?.abort();$('#dTitle').textContent=title;$('#dBody').innerHTML=html;if(!dlg.open)dlg.showModal();$('#dBody').scrollTop=0}
 $('#dClose').onclick=()=>dlg.close();
 
 function formHTML(c){
@@ -167,8 +224,8 @@ function formHTML(c){
   return '<form id="f">'+
   '<label for="fEm">Emittente</label><input id="fEm" list="ems" required value="'+esc(c.emittente||'')+'" placeholder="Es. Epipoli MyGiftCard">'+
   '<datalist id="ems"><option value="Epipoli MyGiftCard"><option value="Amazon"><option value="Decathlon"><option value="IKEA"><option value="Zalando"></datalist>'+
-  '<div class="acts"><button type="button" id="scanCard">📷 Scansiona carta</button></div>'+
-  '<div class="hint">La scansione prova a leggere numero e scadenza sul dispositivo. Controlla sempre i risultati; non vengono salvate fotografie, numero completo o codice di sicurezza.</div>'+
+  '<div class="acts"><button type="button" id="scanFront">Foto fronte</button><button type="button" id="scanBack">Foto retro</button><button type="button" id="cancelScan" hidden>Annulla lettura</button></div>'+
+  '<div class="hint">Fotografa il lato con il numero stampato. Puoi acquisire entrambi i lati. La lettura avviene sul telefono e riporta solo le ultime quattro cifre e la scadenza.</div>'+
   '<input type="file" id="scanFile" accept="image/*" capture="environment" hidden>'+
   '<div id="scanStatus" class="hint" role="status" aria-live="polite"></div>'+
   '<div class="row"><div><label for="fL4">Ultime 4 cifre</label><input id="fL4" inputmode="numeric" pattern="\\d{4}" maxlength="4" required value="'+esc(c.ultime4||'')+'"></div>'+
@@ -177,46 +234,134 @@ function formHTML(c){
   '<div class="row"><div><label for="fAt">Data attivazione</label><input id="fAt" type="date" value="'+esc(c.attivazione||'')+'"></div>'+
   '<div><label for="fMe">Mesi di utilizzo</label><input id="fMe" type="number" min="1" max="120" value="'+esc(c.mesi||12)+'"></div></div>'+
   '<div class="hint">Le Epipoli si usano entro 12 mesi dall\'attivazione: l\'app ti avvisa 45 giorni prima.</div>'+
-  (c.id?'':'<label for="fSa">Saldo attuale (€)</label><input id="fSa" inputmode="decimal" required placeholder="Es. 50,00">')+
+  (c.id?'':'<div class="acts"><a class="btn" href="'+BALANCE_URL+'" target="_blank" rel="noopener noreferrer">Apri Get My Balance ↗</a></div>'+
+  '<div class="hint">Verifica il saldo sul sito dell’emittente, poi riportalo qui.</div>'+
+  '<label for="fSa">Saldo attuale (€)</label><input id="fSa" inputmode="decimal" required placeholder="Es. 50,00">')+
   '<label for="fNo">Note</label><input id="fNo" value="'+esc(c.note||'')+'" placeholder="Es. regalo Natale, dove si usa">'+
   '<div class="acts"><button class="pri" type="submit">'+(c.id?'Salva modifiche':'Aggiungi')+'</button></div></form>';
 }
-// OCR locale: la libreria viene scaricata al primo utilizzo; la foto non è inviata al nostro server.
-let ocrLoader=null;
+// I file OCR vengono scaricati. Le immagini restano nel browser.
+const OCR_DIST='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
+let ocrLoader;
 function loadOCR(){
   if(window.Tesseract)return Promise.resolve(window.Tesseract);
   if(!ocrLoader)ocrLoader=new Promise((resolve,reject)=>{
     const script=document.createElement('script');
-    script.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-    script.onload=()=>window.Tesseract?resolve(window.Tesseract):reject(new Error('OCR non disponibile'));
-    script.onerror=()=>reject(new Error('Connessione necessaria per caricare il lettore OCR'));
+    const timer=setTimeout(()=>finish(new Error('Il lettore non si è scaricato in tempo')),12000);
+    function finish(error){
+      clearTimeout(timer);
+      script.onload=script.onerror=null;
+      script.remove();
+      if(error)reject(error);
+      else resolve(window.Tesseract);
+    }
+    script.src=OCR_DIST+'tesseract.min.js';
+    script.onload=()=>finish(window.Tesseract?null:new Error('Lettore non disponibile'));
+    script.onerror=()=>finish(new Error('Connessione necessaria per caricare il lettore'));
     document.head.appendChild(script);
-  }).catch(e=>{ocrLoader=null;throw e});
+  }).catch(error=>{ocrLoader=null;throw error});
   return ocrLoader;
 }
+async function preparePhoto(photo,signal){
+  const url=URL.createObjectURL(photo);
+  const image=new Image();
+  const discard=()=>image.removeAttribute('src');
+  signal.addEventListener('abort',discard,{once:true});
+  try{
+    image.src=url;
+    await image.decode();
+    signal.throwIfAborted();
+    const scale=Math.min(1,1800/Math.max(image.naturalWidth,image.naturalHeight));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+    return canvas;
+  }finally{
+    signal.removeEventListener('abort',discard);
+    discard();
+    URL.revokeObjectURL(url);
+  }
+}
+function readCardText(raw){
+  const numbers=new Set(Array.from(raw.matchAll(/\d+(?:[ \t-]\d+)*/g),
+    match=>match[0].replace(/\D/g,'')).filter(number=>number.length===16));
+  const expiry=new Set(Array.from(raw.matchAll(/(?:^|[^\d/])(0[1-9]|1[0-2])[ \t]*\/[ \t]*(\d{2})(?![\d/])/g),
+    match=>match[1]+'/'+match[2]));
+  return {
+    last4:numbers.size===1?[...numbers][0].slice(-4):'',
+    expiry:expiry.size===1?[...expiry][0]:''
+  };
+}
+async function recognizeCard(photo,controller,report){
+  const {signal}=controller;
+  let worker,canvas;
+  const cancelled=new Promise((resolve,reject)=>{
+    signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+  });
+  const timer=setTimeout(()=>controller.abort(new Error('Tempo di lettura esaurito')),45000);
+  const stopWorker=reader=>Promise.resolve(reader.terminate()).catch(()=>{});
+  try{
+    report('Preparo la foto…');
+    canvas=await Promise.race([preparePhoto(photo,signal),cancelled]);
+    report('Carico il lettore…');
+    const reader=await Promise.race([loadOCR(),cancelled]);
+    worker=await Promise.race([reader.createWorker('eng',1,{
+      workerPath:OCR_DIST+'worker.min.js',
+      errorHandler:()=>controller.abort(new Error('Lettore OCR non disponibile')),
+      logger:message=>{
+        if(message.status==='recognizing text'&&!signal.aborted){
+          report('Lettura foto '+Math.round(message.progress*100)+'%…');
+        }
+      }
+    }).then(created=>{
+      if(signal.aborted){void stopWorker(created);signal.throwIfAborted()}
+      return created;
+    }),cancelled]);
+    report('Lettura foto…');
+    const result=await Promise.race([worker.recognize(canvas),cancelled]);
+    return readCardText(result.data.text||'');
+  }finally{
+    clearTimeout(timer);
+    if(worker)void stopWorker(worker);
+    if(canvas)canvas.width=0;
+  }
+}
 function setupScan(){
-  const button=$('#scanCard'),file=$('#scanFile'),status=$('#scanStatus');
-  if(!button||!file)return;
-  button.onclick=()=>file.click();
+  const [front,back,cancel,file,status,last4,expiry]=
+    ['#scanFront','#scanBack','#cancelScan','#scanFile','#scanStatus','#fL4','#fSc'].map($);
+  let side;
+  const choose=label=>{side=label;file.click()};
+  front.onclick=()=>choose('Fronte');
+  back.onclick=()=>choose('Retro');
+  cancel.onclick=()=>scanSession?.abort(new Error('Lettura annullata'));
   file.onchange=async()=>{
-    const photo=file.files&&file.files[0];if(!photo)return;
-    if(!photo.type.startsWith('image/')){status.textContent='Seleziona una fotografia';return}const preview=document.createElement('img');preview.alt='Anteprima della foto, non salvata';preview.style.cssText='display:block;width:100%;max-height:210px;object-fit:contain;margin:12px 0;border-radius:10px';preview.src=URL.createObjectURL(photo);status.replaceChildren(preview,document.createTextNode(' Foto acquisita. Lettura in corso…'));
-    button.disabled=true;status.append(document.createTextNode(' Attendi qualche secondo.'));
-    let worker;
+    const photo=file.files[0];
+    file.value='';
+    if(!photo)return;
+    const controller=new AbortController();
+    scanSession=controller;
+    front.disabled=back.disabled=true;
+    cancel.hidden=false;
+    const report=message=>{status.textContent=side+' · '+message};
+    const originalLast4=last4.value,originalExpiry=expiry.value;
     try{
-      const t=await loadOCR();
-      worker=await t.createWorker('eng');
-      const result=await worker.recognize(photo);
-      const raw=result.data.text||'';
-      const compact=raw.replace(/[^0-9]/g,'');
-      const candidates=[...raw.matchAll(/(?:\d[ -]?){15}\d/g)].map(m=>m[0].replace(/\D/g,''));
-      const number=candidates.find(n=>n.length===16)||((compact.match(/\d{16}/)||[])[0]);
-      const expiry=(raw.match(/(?:0[1-9]|1[0-2])\s*[\/-]\s*\d{2}/)||[])[0];
-      if(number)$('#fL4').value=number.slice(-4);
-      if(expiry)$('#fSc').value=expiry.replace(/\\s/g,'').replace('-','/');
-      status.append(document.createTextNode(' '+(number?'Ultime quattro cifre lette. ':'Numero non riconosciuto. ')+(expiry?'Scadenza letta. ':'Scadenza non riconosciuta. ')+'Verifica i campi prima di salvare.'));
-    }catch(e){status.append(document.createTextNode(' Scansione non riuscita: '+e.message+'. Puoi inserire i dati manualmente.'))}
-    finally{if(worker)await worker.terminate().catch(()=>{});button.disabled=false;file.value='';if(preview.src.startsWith('blob:'))URL.revokeObjectURL(preview.src)}
+      const data=await recognizeCard(photo,controller,report);
+      if(!dlg.open||!file.isConnected)return;
+      const conflict=(data.last4&&last4.value&&last4.value!==data.last4)||
+        (data.expiry&&expiry.value&&expiry.value!==data.expiry);
+      if(data.last4&&!last4.value&&last4.value===originalLast4)last4.value=data.last4;
+      if(data.expiry&&!expiry.value&&expiry.value===originalExpiry)expiry.value=data.expiry;
+      if(conflict)report('Dati diversi da quelli già presenti. Confronta i campi con la carta.');
+      else if(data.last4||data.expiry)report('Lettura completata. Verifica le cifre e la scadenza prima di salvare.');
+      else report('Dati non riconosciuti. Prova l’altro lato o inseriscili a mano.');
+    }catch(error){
+      if(dlg.open&&file.isConnected)report(error.message+'. Puoi riprovare o inserire i dati a mano.');
+    }finally{
+      if(scanSession===controller)scanSession=null;
+      front.disabled=back.disabled=false;
+      cancel.hidden=true;
+    }
   };
 }
 function readForm(){return{emittente:$('#fEm').value.trim(),ultime4:$('#fL4').value.trim(),scadCarta:$('#fSc').value.trim(),attivazione:$('#fAt').value,mesi:Number($('#fMe').value)||12,note:$('#fNo').value.trim()}}
@@ -274,7 +419,7 @@ function openCard(id){
   '<form id="mv"><label for="mA">'+lab+'</label><input id="mA" inputmode="decimal" required autocomplete="off">'+
   '<label for="mN">Nota</label><input id="mN" placeholder="Es. spesa Esselunga" autocomplete="off">'+
   '<div class="acts"><button class="pri" type="submit">Registra</button></div></form>'+
-  '<div class="acts"><a class="btn" href="https://www.getmybalance.com/" target="_blank" rel="noopener">Controlla saldo online ↗</a></div>'+
+  '<div class="acts"><a class="btn" href="'+BALANCE_URL+'" target="_blank" rel="noopener noreferrer">Controlla saldo online ↗</a></div>'+
   '<div class="hint">Sul sito inserisci tu numero e codice, poi torna qui e usa «Imposta saldo».</div>'+
   '<h3>Movimenti</h3><ul class="hist">'+((c.storico||[]).slice().reverse().map(h=>'<li><span>'+esc(h.tipo)+(h.nota?'<small>'+esc(h.nota)+'</small>':'')+'<small>'+esc(h.d)+'</small></span><span class="a">'+esc(h.tipo==='Spesa'?'− '+eur(h.importo):eur(h.importo))+'<small>saldo '+esc(eur(h.saldo))+'</small></span></li>').join('')||'<li>Nessun movimento</li>')+'</ul>'+
   (c.note?'<p class="hint">Note: '+esc(c.note)+'</p>':'')+
@@ -331,7 +476,15 @@ $('#tUndo').onclick=()=>{if(!undoSnap)return;state=JSON.parse(undoSnap);undoSnap
 let deferred=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e});
 // No service worker for isolated test.
-render();
+const walletControls=[...document.querySelectorAll('.bar button,[data-sort]')];
+walletControls.forEach(control=>{control.disabled=true});
+$('#sub').textContent='Carico il portafoglio…';
+loadWallet().then(()=>{
+  render();
+  walletControls.forEach(control=>{control.disabled=false});
+}).catch(()=>{
+  $('#sub').textContent='Portafoglio non disponibile in questo browser';
+});
 }
 </script>
 </body>
