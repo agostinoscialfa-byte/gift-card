@@ -238,8 +238,8 @@ function formHTML(c){
   return '<form id="f">'+
   '<label for="fEm">Emittente</label><input id="fEm" list="ems" required value="'+esc(c.emittente||'')+'" placeholder="Es. Epipoli MyGiftCard">'+
   '<datalist id="ems"><option value="Epipoli MyGiftCard"><option value="Amazon"><option value="Decathlon"><option value="IKEA"><option value="Zalando"></datalist>'+
-  '<div class="acts"><button type="button" id="scanFront">Foto fronte</button><button type="button" id="scanBack">Foto retro</button><button type="button" id="cancelScan" hidden>Annulla lettura</button></div>'+
-  '<div class="hint">Fotografa il numero sul fronte e il codice sotto PREPAID sul retro. Puoi copiarli separatamente. Nel portafoglio si salvano solo le ultime quattro cifre e la scadenza lette.</div>'+
+  '<div class="acts"><button type="button" id="scanFront">Foto fronte</button><button type="button" id="scanBack">Foto retro</button><button type="button" id="scanCode">Foto solo codice</button><button type="button" id="cancelScan" hidden>Annulla lettura</button></div>'+
+  '<div class="hint">Fotografa il fronte e il retro. Se il codice non viene letto, scegli «Foto solo codice» e inquadra da vicino le sei cifre sotto PREPAID, lasciando fuori le altre scritte e i numeri.</div>'+
   '<input type="file" id="scanFile" accept="image/*" capture="environment" hidden>'+
   '<div id="scanStatus" class="hint" role="status" aria-live="polite"></div>'+
   '<div class="acts"><button type="button" id="copyCardNumber" hidden>Copia numero (16 cifre)</button><button type="button" id="copySecurityCode" hidden>Copia codice (6 cifre)</button><button type="button" id="showSecurityCode" aria-expanded="false" aria-controls="securityCodePreview" hidden>Mostra codice</button></div>'+
@@ -254,7 +254,7 @@ function formHTML(c){
   '<div><label for="fMe">Mesi di utilizzo</label><input id="fMe" type="number" min="1" max="120" value="'+esc(c.mesi||12)+'"></div></div>'+
   '<div class="hint">Le Epipoli si usano entro 12 mesi dall\'attivazione: l\'app ti avvisa 45 giorni prima.</div>'+
   (c.id?'':'<div class="acts"><a class="btn" href="'+BALANCE_URL+'" target="_blank" rel="noopener noreferrer">Apri Get My Balance ↗</a></div>'+
-  '<div class="hint">Il saldo si apre in un’altra scheda. Usa il selettore schede di Chrome per tornare qui. Per fare un solo passaggio, copia il numero e mostra il codice prima di aprire il sito.</div>'+
+  '<div class="hint">Il saldo si apre in un’altra scheda. Usa il selettore schede di Chrome per tornare qui. Tocca «Copia numero e mostra codice» prima di aprire il sito per incollare il numero e digitare il codice senza tornare qui.</div>'+
   '<label for="fSa">Saldo attuale (€)</label><input id="fSa" inputmode="decimal" required placeholder="Es. 50,00">')+
   '<label for="fNo">Note</label><input id="fNo" value="'+esc(c.note||'')+'" placeholder="Es. regalo Natale, dove si usa">'+
   '<div class="acts"><button class="pri" type="submit">'+(c.id?'Salva modifiche':'Aggiungi')+'</button></div></form>';
@@ -302,21 +302,23 @@ async function preparePhoto(photo,signal){
     URL.revokeObjectURL(url);
   }
 }
+function readCloseupCode(raw){
+  const trimmed=raw.trim();
+  return /^(?:\d[ \t-]*){5}\d$/.test(trimmed)?trimmed.replace(/\D/g,''):'';
+}
 function readCardText(raw){
   const codes=new Set();
   const lines=raw.split(/\r?\n/);
-  const prepaid=/\bPRE[ \t-]*PA[IY1L][ \t-]*D\b/i;
+  const marker=/\b(?:PRE[ \t-]*PA[IY1L|!][ \t-]*D|SECURITY[ \t]+CODE|CODICE[ \t]+DI[ \t]+SICUREZZA)\b/i;
   lines.forEach((line,index)=>{
-    const label=prepaid.exec(line);
+    const label=marker.exec(line);
     if(!label)return;
-    const afterLabel=line.slice(label.index+label[0].length).trim();
-    // Prefer the text after PREPAID or the next nonempty line directly below it.
-    const nearby=afterLabel.replace(/[:\s-]/g,'')?afterLabel:
-      lines.slice(index+1,index+3).find(value=>value.trim());
-    if(!nearby)return;
-    const runs=nearby.match(/\d+(?:[ \t-]+\d+)*/g)||[];
-    const exact=runs.map(run=>run.replace(/\D/g,'')).filter(run=>run.length===6);
-    exact.forEach(code=>codes.add(code));
+    const afterLabel=line.slice(label.index+label[0].length);
+    const nearby=[afterLabel,...lines.slice(index+1,index+4)];
+    nearby.forEach(text=>{
+      const runs=text.match(/\d+(?:[ \t-]+\d+)*/g)||[];
+      runs.map(run=>run.replace(/\D/g,'')).filter(run=>run.length===6).forEach(code=>codes.add(code));
+    });
   });
   const numbers=new Set(Array.from(raw.matchAll(/\d+(?:[ \t-]\d+)*/g),
     match=>match[0].replace(/\D/g,'')).filter(number=>number.length===16));
@@ -328,7 +330,7 @@ function readCardText(raw){
     expiry:expiry.size===1?[...expiry][0]:''
   };
 }
-async function recognizeCard(photo,controller,report){
+async function recognizeCard(photo,controller,report,closeup){
   const {signal}=controller;
   let worker,canvas;
   const cancelled=new Promise((resolve,reject)=>{
@@ -353,9 +355,14 @@ async function recognizeCard(photo,controller,report){
       if(signal.aborted){void stopWorker(created);signal.throwIfAborted()}
       return created;
     }),cancelled]);
+    if(closeup){
+      const params={tessedit_pageseg_mode:reader.PSM.SINGLE_LINE,tessedit_char_whitelist:'0123456789'};
+      await Promise.race([worker.setParameters(params),cancelled]);
+    }
     report('Lettura foto…');
     const result=await Promise.race([worker.recognize(canvas),cancelled]);
-    return readCardText(result.data.text||'');
+    const raw=result.data.text||'';
+    return closeup?{number:'',expiry:'',code:readCloseupCode(raw)}:readCardText(raw);
   }finally{
     clearTimeout(timer);
     if(worker)void stopWorker(worker);
@@ -363,8 +370,8 @@ async function recognizeCard(photo,controller,report){
   }
 }
 function setupScan(){
-  const [front,back,cancel,file,status,last4,expiry]=
-    ['#scanFront','#scanBack','#cancelScan','#scanFile','#scanStatus','#fL4','#fSc'].map($);
+  const [front,back,codePhoto,cancel,file,status,last4,expiry]=
+    ['#scanFront','#scanBack','#scanCode','#cancelScan','#scanFile','#scanStatus','#fL4','#fSc'].map($);
   const [copyNumber,copyCode,copyStatus,manual,temporary]=
     ['#copyCardNumber','#copySecurityCode','#copyStatus','#manualCardCopy','#temporaryCardNumber'].map($);
   const [showCode,codePreview,visibleCode]=
@@ -377,6 +384,11 @@ function setupScan(){
     showCode.setAttribute('aria-expanded',String(reveal));
   }
   showCode.onclick=()=>{if(code)showCodePreview(codePreview.hidden)};
+  function updateCopyButtons(){
+    copyNumber.hidden=!number;
+    copyCode.hidden=showCode.hidden=!code;
+    copyNumber.textContent=number&&code?'Copia numero e mostra codice':'Copia numero (16 cifre)';
+  }
   function clearManualCopy(){
     temporary.value='';
     manual.hidden=true;
@@ -385,7 +397,7 @@ function setupScan(){
     clearTimeout(copyTimer);
     number=code='';
     clearManualCopy();
-    copyNumber.hidden=copyCode.hidden=showCode.hidden=true;
+    updateCopyButtons();
     showCodePreview(false);
     copyStatus.textContent='';
   };
@@ -397,6 +409,7 @@ function setupScan(){
       await navigator.clipboard.writeText(value);
       if(getValue()===value&&dlg.open){
         copyStatus.textContent=label+' copiato. Incollalo nel campo corrispondente su Get My Balance.';
+        return true;
       }
     }catch{
       if(getValue()!==value||!dlg.open)return;
@@ -407,11 +420,17 @@ function setupScan(){
       temporary.select();
     }
   }
-  copyNumber.onclick=()=>copyValue(()=>number,'Numero');
+  copyNumber.onclick=async()=>{
+    if(await copyValue(()=>number,'Numero')&&code){
+      showCodePreview(true);
+      copyStatus.textContent='Numero copiato. Apri Get My Balance, incollalo e digita il codice mostrato.';
+    }
+  };
   copyCode.onclick=()=>copyValue(()=>code,'Codice');
   const choose=label=>{side=label;file.click()};
   front.onclick=()=>choose('Fronte');
   back.onclick=()=>choose('Retro');
+  codePhoto.onclick=()=>choose('Codice');
   last4.addEventListener('input',()=>{
     if(number&&last4.value!==number.slice(-4))clearScanCopy();
   });
@@ -424,26 +443,25 @@ function setupScan(){
     scanSession=controller;
     clearManualCopy();
     showCodePreview(false);
-    front.disabled=back.disabled=copyNumber.disabled=copyCode.disabled=showCode.disabled=true;
+    front.disabled=back.disabled=codePhoto.disabled=copyNumber.disabled=copyCode.disabled=showCode.disabled=true;
     cancel.hidden=false;
     const report=message=>{status.textContent=side+' · '+message};
     const originalLast4=last4.value,originalExpiry=expiry.value;
     try{
-      const data=await recognizeCard(photo,controller,report);
+      const data=await recognizeCard(photo,controller,report,side==='Codice');
       if(!dlg.open||!file.isConnected)return;
       const scannedNumber=side==='Fronte'?data.number:'';
       const scannedLast4=scannedNumber.slice(-4);
       const numberConflict=scannedNumber&&(
         (number&&number!==scannedNumber)||(last4.value&&last4.value!==scannedLast4));
       const expiryConflict=data.expiry&&expiry.value&&expiry.value!==data.expiry;
-      const scannedCode=side==='Retro'?data.code:'';
+      const scannedCode=side==='Fronte'?'':data.code;
       const codeConflict=code&&scannedCode&&code!==scannedCode;
       if(numberConflict||codeConflict)clearScanCopy();
       else if(scannedNumber||scannedCode){
         if(scannedNumber)number=scannedNumber;
         if(scannedCode)code=scannedCode;
-        copyNumber.hidden=!number;
-        copyCode.hidden=showCode.hidden=!code;
+        updateCopyButtons();
         copyStatus.textContent='I dati da copiare restano disponibili per due minuti o fino a quando chiudi il modulo.';
         clearTimeout(copyTimer);
         copyTimer=setTimeout(()=>{
@@ -456,15 +474,15 @@ function setupScan(){
       if(numberConflict)report('Numeri diversi. Verifica le ultime quattro cifre e ripeti la scansione della carta giusta.');
       else if(codeConflict)report('Codici diversi. Ripeti la foto del retro della carta giusta.');
       else if(expiryConflict)report('Scadenza diversa da quella già presente. Confronta il campo con la carta.');
-      else if(scannedCode)report('Codice di sicurezza letto. Tocca «Copia codice» per incollarlo sul sito.');
-      else if(side==='Retro'&&!code)report('Codice non riconosciuto. Inquadra da vicino le sei cifre sotto PREPAID.');
+      else if(scannedCode)report('Codice letto. Confrontalo con le sei cifre stampate prima di usarlo.');
+      else if(side!=='Fronte'&&!code)report('Codice non riconosciuto. Usa «Foto solo codice» e inquadra le sei cifre su una sola riga.');
       else if(scannedLast4||data.expiry)report('Lettura completata. Verifica le cifre e la scadenza prima di salvare.');
       else report('Dati non riconosciuti. Prova l’altro lato o inseriscili a mano.');
     }catch(error){
       if(dlg.open&&file.isConnected)report(error.message+'. Puoi riprovare o inserire i dati a mano.');
     }finally{
       if(scanSession===controller)scanSession=null;
-      front.disabled=back.disabled=copyNumber.disabled=copyCode.disabled=showCode.disabled=false;
+      front.disabled=back.disabled=codePhoto.disabled=copyNumber.disabled=copyCode.disabled=showCode.disabled=false;
       cancel.hidden=true;
     }
   };
