@@ -40,15 +40,15 @@ jobs:
         run: gradle -p android :app:assembleDebug --no-daemon
       - name: Verify the APK
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk GiftCard-Android-Prova-3.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk GiftCard-Android-Prova-4.apk
           set -o pipefail
-          unzip -p GiftCard-Android-Prova-3.apk assets/ocr/eng.traineddata | cmp - android/app/src/main/assets/ocr/eng.traineddata
-          unzip -p GiftCard-Android-Prova-3.apk assets/index.html > packaged-wallet.html
+          unzip -p GiftCard-Android-Prova-4.apk assets/ocr/eng.traineddata | cmp - android/app/src/main/assets/ocr/eng.traineddata
+          unzip -p GiftCard-Android-Prova-4.apk assets/index.html > packaged-wallet.html
           grep -F 'gzip:false' packaged-wallet.html
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs GiftCard-Android-Prova-3.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs GiftCard-Android-Prova-4.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: GiftCard-Android-Prova-3
-          path: GiftCard-Android-Prova-3.apk
+          name: GiftCard-Android-Prova-4
+          path: GiftCard-Android-Prova-4.apk
           if-no-files-found: error
           retention-days: 30

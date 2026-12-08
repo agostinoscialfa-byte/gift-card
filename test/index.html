@@ -75,7 +75,9 @@ h3{font-size:16px;margin:26px 0 4px}
 .sortbar button{min-height:38px;padding:0 12px;font-size:14px;border-radius:99px}.sortbar button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .note{font-size:13px;color:var(--mut);margin-top:26px}
 @media(prefers-reduced-motion:no-preference){.card{transition:transform .15s}.card:active{transform:scale(.98)}}
-#cancelScan[hidden],#copyCardNumber[hidden],#copySecurityCode[hidden],#manualCardCopy[hidden],#showSecurityCode[hidden],#securityCodePreview[hidden],#androidBrowserHelp[hidden],#manualSecurityCode[hidden]{display:none}
+#cancelScan[hidden],#copyCardNumber[hidden],#copySecurityCode[hidden],#manualCardCopy[hidden],#showSecurityCode[hidden],#securityCodePreview[hidden],#androidBrowserHelp[hidden],#manualSecurityCode[hidden],#codeCrop[hidden]{display:none}
+#cropTarget{display:block;width:100%;padding:0;overflow:hidden;border-radius:10px}
+#cropPhoto{display:block;width:100%;max-height:42vh;object-fit:contain;touch-action:manipulation}
 </style>
 </head>
 <body>
@@ -223,11 +225,12 @@ function render(){
 document.addEventListener('click',e=>{const b=e.target.closest('.card');if(b)openCard(b.dataset.id);const t=e.target.closest('[data-sort]');if(t){state.sort=t.dataset.sort;save();render()}});
 
 const dlg=$('#dlg');
-let scanSession,clearScanCopy;
+let scanSession,clearScanCopy,clearScanPhoto;
 function resetScan(){
   scanSession?.abort();
   clearScanCopy?.();
-  clearScanCopy=null;
+  clearScanPhoto?.();
+  clearScanCopy=clearScanPhoto=null;
 }
 dlg.addEventListener('close',()=>{if(!dlg.open)resetScan()});
 function openDlg(title,html){resetScan();$('#dTitle').textContent=title;$('#dBody').innerHTML=html;if(!dlg.open)dlg.showModal();$('#dBody').scrollTop=0}
@@ -242,6 +245,10 @@ function formHTML(c){
   '<div class="hint">Fotografa il fronte e il retro. Se il codice non viene letto, scegli «Foto solo codice» e inquadra da vicino le sei cifre sotto PREPAID, lasciando fuori le altre scritte e i numeri.</div>'+
   '<input type="file" id="scanFile" accept="image/*" capture="environment" hidden>'+
   '<div id="scanStatus" class="hint" role="status" aria-live="polite"></div>'+
+  '<div id="codeCrop" hidden>'+
+  '<p class="hint">Tocca al centro delle sei cifre nella foto.</p>'+
+  '<button type="button" id="cropTarget" aria-label="Seleziona le sei cifre nella foto"><img id="cropPhoto" alt=""></button>'+
+  '<div class="acts"><button type="button" id="readWholeCode">Leggi foto intera</button></div></div>'+
   '<div class="acts"><button type="button" id="copyCardNumber" hidden>Copia numero (16 cifre)</button><button type="button" id="copySecurityCode" hidden>Copia codice (6 cifre)</button><button type="button" id="showSecurityCode" aria-expanded="false" aria-controls="securityCodePreview" hidden>Mostra codice</button></div>'+
   '<p id="securityCodePreview" class="hint" hidden>Codice da digitare: <strong id="visibleSecurityCode"></strong></p>'+
   '<div id="manualCardCopy" hidden><label for="temporaryCardNumber">Tieni premuto il numero e tocca Copia</label>'+
@@ -285,7 +292,7 @@ function loadOCR(){
   }).catch(error=>{ocrLoader=null;throw error});
   return ocrLoader;
 }
-async function preparePhoto(photo,signal){
+async function preparePhoto(photo,signal,crop){
   const url=URL.createObjectURL(photo);
   const image=new Image();
   const discard=()=>image.removeAttribute('src');
@@ -294,11 +301,19 @@ async function preparePhoto(photo,signal){
     image.src=url;
     await image.decode();
     signal.throwIfAborted();
-    const scale=Math.min(1,1800/Math.max(image.naturalWidth,image.naturalHeight));
+    const w=image.naturalWidth,h=image.naturalHeight;
+    const width=crop?w*.46:w,height=crop?h*.22:h;
+    const x=crop?Math.max(0,Math.min(w-width,w*crop.x-width/2)):0;
+    const y=crop?Math.max(0,Math.min(h-height,h*crop.y-height/2)):0;
+    const scale=Math.min(crop?3:1,1800/Math.max(width,height));
     const canvas=document.createElement('canvas');
-    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
-    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
-    canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+    canvas.width=Math.max(1,Math.round(width*scale));
+    canvas.height=Math.max(1,Math.round(height*scale));
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    if(crop)ctx.filter='grayscale(1) contrast(1.45)';
+    ctx.drawImage(image,x,y,width,height,0,0,canvas.width,canvas.height);
     return canvas;
   }finally{
     signal.removeEventListener('abort',discard);
@@ -364,7 +379,7 @@ function readCardText(raw){
     expiry:expiry.size===1?[...expiry][0]:''
   };
 }
-async function recognizeCard(photo,controller,report,closeup){
+async function recognizeCard(photo,controller,report,closeup,crop){
   const {signal}=controller;
   let worker,canvas;
   const cancelled=new Promise((resolve,reject)=>{
@@ -374,7 +389,7 @@ async function recognizeCard(photo,controller,report,closeup){
   const stopWorker=reader=>Promise.resolve(reader.terminate()).catch(()=>{});
   try{
     report('Preparo la foto…');
-    canvas=await Promise.race([preparePhoto(photo,signal),cancelled]);
+    canvas=await Promise.race([preparePhoto(photo,signal,crop),cancelled]);
     report('Carico il lettore…');
     const reader=await Promise.race([loadOCR(),cancelled]);
     worker=await Promise.race([reader.createWorker('eng',1,{
@@ -418,7 +433,8 @@ async function recognizeCard(photo,controller,report,closeup){
     if(!code){
       report('Riprovo sulle cifre al centro…');
       const rectangle={left:0,top:Math.floor(canvas.height/4),width:canvas.width,height:Math.max(1,Math.floor(canvas.height/2))};
-      code=readCloseupCode(await readPhoto({...digits,tessedit_pageseg_mode:reader.PSM.RAW_LINE},{rectangle}));
+      const mode=crop?reader.PSM.SINGLE_WORD:reader.PSM.RAW_LINE;
+      code=readCloseupCode(await readPhoto({...digits,tessedit_pageseg_mode:mode},crop?undefined:{rectangle}));
     }
     return {number:'',expiry:'',code};
   }finally{
@@ -437,6 +453,33 @@ function setupScan(){
   const [typeCode,codeEntry,enteredCode,useCode]=
     ['#typeSecurityCode','#manualSecurityCode','#enteredSecurityCode','#useSecurityCode'].map($);
   let side,number='',code='',copyTimer;
+  const [cropPanel,cropTarget,cropPhoto,readWhole]=
+    ['#codeCrop','#cropTarget','#cropPhoto','#readWholeCode'].map($);
+  let previewUrl,selectedPhoto;
+  clearScanPhoto=()=>{
+    if(previewUrl)URL.revokeObjectURL(previewUrl);
+    previewUrl=selectedPhoto=null;
+    cropPhoto.removeAttribute('src');
+    cropPanel.hidden=true;
+  };
+  function showCrop(photo){
+    selectedPhoto=photo;
+    previewUrl=URL.createObjectURL(photo);
+    cropPhoto.src=previewUrl;
+    cropPanel.hidden=false;
+    status.textContent='Codice · Tocca le sei cifre nella foto per selezionarle.';
+  }
+  cropTarget.onclick=event=>{
+    if(!selectedPhoto||!cropPhoto.naturalWidth)return;
+    const frame=cropPhoto.getBoundingClientRect();
+    const scale=Math.min(frame.width/cropPhoto.naturalWidth,frame.height/cropPhoto.naturalHeight);
+    const width=cropPhoto.naturalWidth*scale,height=cropPhoto.naturalHeight*scale;
+    const left=frame.left+(frame.width-width)/2,top=frame.top+(frame.height-height)/2;
+    const x=event.detail?(event.clientX-left)/width:.5;
+    const y=event.detail?(event.clientY-top)/height:.5;
+    if(x>=0&&x<=1&&y>=0&&y<=1)void scanPhoto(selectedPhoto,{x,y});
+  };
+  readWhole.onclick=()=>{if(selectedPhoto)void scanPhoto(selectedPhoto)};
   function showCodeEntry(reveal){
     codeEntry.hidden=!reveal;
     typeCode.setAttribute('aria-expanded',String(reveal));
@@ -522,7 +565,7 @@ function setupScan(){
     }
   };
   copyCode.onclick=()=>copyValue(()=>code,'Codice');
-  const choose=label=>{side=label;file.click()};
+  const choose=label=>{clearScanPhoto();side=label;file.click()};
   front.onclick=()=>choose('Fronte');
   back.onclick=()=>choose('Retro');
   codePhoto.onclick=()=>choose('Codice');
@@ -530,10 +573,15 @@ function setupScan(){
     if(number&&last4.value!==number.slice(-4))clearScanCopy();
   });
   cancel.onclick=()=>scanSession?.abort(new Error('Lettura annullata'));
-  file.onchange=async()=>{
+  file.onchange=()=>{
     const photo=file.files[0];
     file.value='';
     if(!photo)return;
+    if(side==='Codice')showCrop(photo);
+    else void scanPhoto(photo);
+  };
+  async function scanPhoto(photo,crop){
+    clearScanPhoto();
     const controller=new AbortController();
     scanSession=controller;
     clearManualCopy();
@@ -544,7 +592,7 @@ function setupScan(){
     const report=message=>{status.textContent=side+' · '+message};
     const originalLast4=last4.value,originalExpiry=expiry.value;
     try{
-      const data=await recognizeCard(photo,controller,report,side==='Fronte'?undefined:side==='Codice');
+      const data=await recognizeCard(photo,controller,report,side==='Fronte'?undefined:side==='Codice',crop);
       if(!dlg.open||!file.isConnected)return;
       const scannedNumber=side==='Fronte'?data.number:'';
       const scannedLast4=scannedNumber.slice(-4);
@@ -569,7 +617,11 @@ function setupScan(){
       else if(codeConflict)report('Le due letture del codice sono diverse. Inserisci il codice stampato.');
       else if(expiryConflict)report('Scadenza diversa da quella già presente. Confronta il campo con la carta.');
       else if(scannedCode)report('Codice letto. Confrontalo con le sei cifre stampate prima di usarlo.');
-      else if(side!=='Fronte'&&!code)report('Codice non riconosciuto. Usa «Foto solo codice» o «Digita codice».');
+      else if(side==='Codice'&&!code){
+        showCrop(photo);
+        report('Non ho letto sei cifre. Tocca esattamente sul codice oppure usa «Digita codice».');
+      }
+      else if(side==='Retro'&&!code)report('Codice non riconosciuto. Usa «Foto solo codice» o «Digita codice».');
       else if(side==='Fronte'&&!scannedLast4)report('Numero non riconosciuto. Inquadra da vicino solo la riga delle 16 cifre, con la carta in orizzontale.');
       else if(scannedLast4||data.expiry)report('Lettura completata. Verifica le cifre e la scadenza prima di salvare.');
       else report('Dati non riconosciuti. Prova l’altro lato o inseriscili a mano.');
@@ -580,7 +632,7 @@ function setupScan(){
       front.disabled=back.disabled=codePhoto.disabled=typeCode.disabled=copyNumber.disabled=copyCode.disabled=showCode.disabled=false;
       cancel.hidden=true;
     }
-  };
+  }
 }
 function readForm(){return{emittente:$('#fEm').value.trim(),ultime4:$('#fL4').value.trim(),scadCarta:$('#fSc').value.trim(),attivazione:$('#fAt').value,mesi:Number($('#fMe').value)||12,note:$('#fNo').value.trim()}}
 $('#bAdd').onclick=()=>{
