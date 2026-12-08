@@ -1,0 +1,4 @@
+/node_modules/
+/.gradle/
+/app/build/
+/app/src/main/assets/
