@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -32,8 +32,10 @@ jobs:
           npm ci --prefix android --ignore-scripts --no-audit --no-fund
           node android/scripts/portal.test.js
           python3 android/scripts/build-assets.py
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Check preinstalled Android SDK
+        run: |
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - name: Build debug APK
         run: gradle -p android :app:assembleDebug --no-daemon
       - name: Verify the APK
