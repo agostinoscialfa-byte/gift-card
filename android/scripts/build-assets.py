@@ -1,3 +1,4 @@
+import gzip
 from pathlib import Path
 import shutil
 
@@ -21,7 +22,7 @@ replace('Gift card · TEST scansione', 'Gift Card · Android di prova')
 replace('giftcards.scan-test.v1', 'giftcards.android-test.v1')
 replace('La prima scansione richiede Internet.', 'La scansione funziona sul telefono.')
 replace("const OCR_DIST='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';", "const OCR_DIST=new URL('./ocr/',location.href).href;")
-replace("      workerPath:OCR_DIST+'worker.min.js',", "      workerPath:OCR_DIST+'worker.min.js',\n      corePath:OCR_DIST+'core/',\n      langPath:OCR_DIST,")
+replace("      workerPath:OCR_DIST+'worker.min.js',", "      workerPath:OCR_DIST+'worker.min.js',\n      corePath:OCR_DIST+'core/',\n      langPath:OCR_DIST,\n      gzip:false,")
 replace("if(/Android/i.test(navigator.userAgent)){", "if(!window.NativeWallet&&/Android/i.test(navigator.userAgent)){")
 replace("""  '<div id="copyStatus" class="hint" role="status" aria-live="polite"></div>'+""",
         """  (window.NativeWallet?'<div class="acts"><button type="button" class="pri" id="lookupNative" disabled>Verifica saldo</button></div>':'')+
@@ -86,6 +87,8 @@ for path in ('tesseract.min.js', 'worker.min.js'):
 for path in (node / 'tesseract.js-core').glob('tesseract-core*'):
     if path.suffix in {'.wasm', '.js'}:
         shutil.copyfile(path, core / path.name)
-shutil.copyfile(node / '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', ocr / 'eng.traineddata.gz')
+with gzip.open(node / '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'rb') as traineddata:
+    with (ocr / 'eng.traineddata').open('wb') as destination:
+        shutil.copyfileobj(traineddata, destination)
 shutil.copyfile(node / 'tesseract.js/LICENSE.md', ocr / 'TESSERACT-LICENSE.md')
 shutil.copyfile(node / 'tesseract.js-core/LICENSE', ocr / 'TESSERACT-CORE-LICENSE.txt')
